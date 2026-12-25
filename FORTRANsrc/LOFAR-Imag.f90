@@ -72,7 +72,7 @@
  !   I   M   Subroutine ListDataAtt(GroupName,DSetName, prnt)
  !   I   M   Subroutine CloseDSet
  !   I   M   Subroutine GetData(Chunk, DSet_offset, DSet_dim)
- !   I   M   Subroutine AttrRead(file_id,Obj_id,Obj_name,prn)
+ !   I   M   Subroutine AttrRead(file_id,Obj_id,Obj_name,prn, attr_num)
  !   I   M   Subroutine DataRead(dset_id, Chunk, DSet_offset, DSet_dim)
  !   I   M   Subroutine GetDataChunk(GroupName,DSetName, Chunk, DSet_offset, DSet_dim, prnt, DataReadErr)
  !   I   M   Subroutine CloseDataFiles()
@@ -313,12 +313,23 @@ Program LOFAR_Imaging
 !  v18: Produce plots of interferometric maxima for automatic-slices; units= 28, 29 used locally
 !  v19: Plotting control unified
 ! v22.01: chi^2 fitting of antenna delays in TRI-D mode for calibration
+! v26 ; Implemented HBA-reading partly (not finished thus because of lack of tests).
+!        + Implement calculation of X_ave (station chi^2) for ATRID.
+!        + Implemented antenna-curtains giving a detailed display of the pulse per antenna while calibrating.
+! v26.09: Implement reading LOFAR2.0 LBA data.
+!        + Implemented a quick data read option, skipping RFI suppression. Is activated when no "Book\*Structure*.dat" present.
+!        + Made beaming weights consistent throughout the program.
+!        + Grid-height rescaling for ATRID, might be superceeded by the following topic.
+!        + Implemented "BeamWeightSuppress" (ATRID) to solve issues with dominating stations that are close to the source.
+!        + Option "PeaksPerChunk" (Impulsive) is working for the impulsive imager.
+!        + Implemented "AntennaCurtain" (Calibration), switching with detailed display of the pulse per antenna.
+!        + Implemented "NrCurtainSources" (ATRID) to set the maximum #sources for which curtainplots are made
     use constants, only : dp,pi,ci,sample, HeightCorrectIndxRef
     use LOFLI_Input
     use DataConstants, only : ProgramFolder, UtilitiesFolder, FlashFolder, DataFolder, FlashName, Windows
     use DataConstants, only : Time_dim, Production, RunMode, Utility, release
     use DataConstants, only : PeakNr_dim, ChunkNr_dim, Diagnostics, EdgeOffset, Calibrations, OutFileLabel
-    use DataConstants, only : Interferometry ! Polariz
+    use DataConstants, only : AntennaCurtain, Interferometry ! Polariz
     use DataConstants, only : Ant_nrMax, LAnt_nrMax, HAnt_nrMax
     use DataConstants, only : Used_StationNr, Used_LStationNr, Used_HStationNr
     use ThisSource, only : Alloc_ThisSource, Dual, RealCorrelation, Safety, CurtainHalfWidth, StStdDevMax_ns ! , t_ccorr
@@ -328,12 +339,14 @@ Program LOFAR_Imaging
     use FitParams, only : FullSourceSearch ! , SigmaGuess
     use Chunk_AntInfo, only : ExcludedStatID, StartT_sam, BadAnt_nr, DataReadError! , TimeFrame
     use Chunk_AntInfo, only : NoiseLevel, PeaksPerChunk, TimeBase, Simulation, WriteSimulation, CalibratedOnly
-    use Chunk_AntInfo, only : ExcludedStat_max, SgnFlp_nr, PolFlp_nr, SignFlp_SAI, PolFlp_SAI, BadAnt_SAI
+    use Chunk_AntInfo, only : BadAnt_nr_max, PolFlp_nr_max, SignFlp_nr_max
+    use Chunk_AntInfo, only : ExcludedStat_max, SignFlp_nr, PolFlp_nr, SAI_SignFlp, SAI_PolFlp, SAI_BadAnt
     use Chunk_AntInfo, only : Alloc_Chunk_AntInfo, ExcludedStat, SaturatedSamplesMax, N_Chunk_max
     use FFT, only : RFTransform_su,DAssignFFT
-    use StationMnemonics, only : Statn_ID2Mnem, LFR_Mnem2ID
+    use StationMnemonics, only : Statn_ID2Mnem, Field_Mnem2ID, SAI_convert, Station_IDconvert ! LFR_Mnem2ID
     Use Interferom_Pars, only : IntfPhaseCheck, N_smth, ParabolicSmooth, ChainRun, PixPowOpt, N_fit, RefinePolarizObs
     Use Interferom_Pars, only : Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse
+    use Interferom_Pars, only : NrCurtainSources, BeamWeightSuppress
     use GLEplots, only : GLEplotControl
     use CPU_timeUsage, only : CPU_usage
     Implicit none
@@ -352,20 +365,24 @@ Program LOFAR_Imaging
     Character(LEN=250) :: TxtIdentifier, TxtImagingPars
     Character(LEN=250) :: Txt20Identifier, Txt20ImagingPars
     Logical :: XcorelationPlot, prnt=.false. ! CrossCorrelate=.false. ,
+    Integer :: BadAnt_SAI(BadAnt_nr_max)  ! SAI = Station+Antenna_ID = station_ID*1000 + Ant_nr
+    Integer :: PolFlp_SAI(PolFlp_nr_max)  ! these use LOFAR1 station IDs, to be phased out
+    Integer :: SignFlp_SAI(SignFlp_nr_max)
     !Logical :: Interferometry=.false.
     !Logical :: E_FieldsCalc=.true.
-    Integer :: i_dist, i_guess, nxx, valueRSS
+    Integer :: i_dist, i_guess, nxx, valueRSS, AntReadErr
     NAMELIST /Parameters/ RunOption &
-         , FullSourceSearch, CurtainHalfWidth, XcorelationPlot &
+         , FullSourceSearch, CurtainHalfWidth, AntennaCurtain, XcorelationPlot &
          , IntfPhaseCheck, IntfSmoothWin, ParabolicSmooth, TimeBase,  ChainRun, RefinePolarizObs  &
          , Diagnostics, Dual, FitIncremental, HeightCorrectIndxRef &
-         , Simulation, SignFlp_SAI, PolFlp_SAI, BadAnt_SAI, SaturatedSamplesMax, Calibrations, WriteCalib, CalibratedOnly &
+         , Simulation, SignFlp_SAI, PolFlp_SAI, BadAnt_SAI, SAI_SignFlp, SAI_PolFlp, SAI_BadAnt &
+         , SaturatedSamplesMax, Calibrations, WriteCalib, CalibratedOnly &
          , StStdDevMax_ns, ExcludedStat, FitRange_Samples, FullAntFitPrn, AntennaRange, PixPowOpt, ImpImWeights, OutFileLabel &
          , CCShapeCut_lim, ChiSq_lim, EffAntNr_lim, Sigma_AntT, SearchRangeFallOff, NoiseLevel, PeaksPerChunk &     !  ChunkNr_dim,
-         , Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse
+         , Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, NrCurtainSources, BeamWeightSuppress
    !- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-   Version='v26.1'
-   release='26.1 (Jan, 2026)'
+   Version='v26.9'
+   release='26.9 (Sept, 2026)'
    Utility='LOFLi-Imaging'
    CALL get_environment_variable("LIBRARY", lname)
    !WRITE (*,*) "LIBRARY=",TRIM(lname)
@@ -374,9 +391,12 @@ Program LOFAR_Imaging
    !
    ExcludedStat='  '
    ExcludedStatID=0
-   SignFlp_SAI=-1
-   BadAnt_SAI=-1
-   PolFlp_SAI=-2
+   SignFlp_SAI(:)=-1
+   BadAnt_SAI(:)=-1
+   PolFlp_SAI(:)=-2
+   SAI_SignFlp(:)=-1
+   SAI_BadAnt(:)=-1
+   SAI_PolFlp(:)=-2
    XcorelationPlot=.false.
    FitRange_Samples=Safety
    RunOption="None"
@@ -393,6 +413,7 @@ Program LOFAR_Imaging
    IVol_Lim=-1.
    BoxFineness_coarse=4.
    BoxSize_coarse=70.
+   NrCurtainSources=15
    !reshape((/ -1.D-10,0.d0,0.d0,0.d0,-1.D-10,0.d0,0.d0,0.d0,-1.D-10 /), shape(array))
    !AntennaRange_km=AntennaRange
    read(*,NML = Parameters,iostat=nxx)
@@ -538,6 +559,7 @@ Program LOFAR_Imaging
          RealCorrelation=.False.
          !Polariz= E_FieldsCalc
          Call PrintValues(CurtainHalfWidth,'CurtainHalfWidth', 'Produce a "Curtain" plot when positive.')  ! width of plot?
+         Call PrintValues(AntennaCurtain,'AntennaCurtain', 'Produce an "Antenna-Curtain" plot of a station one')  ! width of plot?
          Call PrintValues(XcorelationPlot,'XcorelationPlot', &
          'Produce a plot of the cross-correlation functions (real or absolute).')
          Call PrintValues(Diagnostics,'Diagnostics', 'Print diagnostics information, creates much output.')
@@ -652,6 +674,8 @@ Program LOFAR_Imaging
             '=0=default: Intensity=sum two transverse polarizations only; '//&
             '=1: Intensity=sum all polarizations weighted with alpha == intensity of F vector; '//&
             '=2: Intensity=sum all three polarizations, including longitudinal with the full weight')
+         Call PrintValues(BeamWeightSuppress,'BeamWeightSuppress', &
+            'Decrease the weight for antennas closer to the source than the core is.')  ! width of plot?
          Call PrintValues(CalibratedOnly,'CalibratedOnly', &
             'Use only antennas that have been calibrated.')
          Call PrintValues(NoiseLevel,'NoiseLevel', 'Any weaker sources will not be imaged.' ) !
@@ -659,6 +683,7 @@ Program LOFAR_Imaging
             'Calculate polarization observables in cartesian coordinates at interpolated location & write pol. obs.'//&
             ' & possibly produce curtain plots' ) !
          Call PrintValues(CurtainHalfWidth,'CurtainHalfWidth', 'Produce a "Curtain" plot when positive.')  ! width of plot?
+         Call PrintValues(AntennaCurtain,'AntennaCurtain', 'Produce an "Antenna-Curtain" plot of a station one')  ! width of plot?
       CASE("A")  ! ATRI-D run, formerly known as PeakInterferometry            RunMode=8
          ! Pre-process inputdata for sources to be used in calibration
          ChunkNr_dim=1   !  N_Chunk_max
@@ -685,6 +710,11 @@ Program LOFAR_Imaging
          Call PrintValues(BoxFineness_coarse,'BoxFineness_coarse', 'Grid Fineness factor for initial TRI-D runs.')  ! width of plot?
          Call PrintValues(BoxSize_coarse,'BoxSize_coarse', &
             'Grid-expanse [m] from each initial source position for initial TRI-D runs.')  ! width of plot?
+         Call PrintValues(BeamWeightSuppress,'BeamWeightSuppress', &
+            'Decrease the weight for antennas closer to the source than the core is.')  ! width of plot?
+         Call PrintValues(NrCurtainSources,'NrCurtainSources', &
+            'Curtainplots will be made when run contains fewer candidate sources.')  ! width of plot?
+         Call PrintValues(AntennaCurtain,'AntennaCurtain', 'Produce an "Antenna-Curtain" plot of a station one')  ! width of plot?
          Call PrintValues(Chi2_Lim,'Chi2_Lim', &
             'Sources with larger chi^2 will be marked for de-selection; When negative set =(mean+StDev).')
          Call PrintValues(IVol_Lim,'IVol_Lim', 'Sources with larger spreading length in intensity profile'//&
@@ -710,13 +740,40 @@ Program LOFAR_Imaging
          Write(2,*) 'Should never reach here!'
    End SELECT
    !
+   Do i=1,BadAnt_nr_max
+      If(BadAnt_SAI(i).gt.0) Then
+!         nxx=BadAnt_SAI(i)/1000
+!         Call Station_IDconvert(nxx,j)
+         SAI_BadAnt(i)=SAI_convert( BadAnt_SAI(i) )
+      Else
+         exit
+      EndIf
+   EndDo
+   Do i=1,PolFlp_nr_max
+      If(PolFlp_SAI(i).gt.0) Then
+         nxx=PolFlp_SAI(i)/1000
+         Call Station_IDconvert(nxx,j)
+         SAI_PolFlp(i)=PolFlp_SAI(i)+1000*(j-nxx)
+      Else
+         exit
+      EndIf
+   EndDo
+   Do i=1,SignFlp_nr_max
+      If(SignFlp_SAI(i).gt.0) Then
+         nxx=SignFlp_SAI(i)/1000
+         Call Station_IDconvert(nxx,j)
+         SAI_SignFlp(i)=SignFlp_SAI(i)+1000*(j-nxx)
+      Else
+         exit
+      EndIf
+   EndDo
    Call PrintValues(Calibrations,'Calibrations', &
    'The antenna time calibration file. Not used when running on simulated data!' )
-   Call PrintValues(SignFlp_SAI,'SignFlp_SAI', &
+   Call PrintValues(SAI_SignFlp,'SAI_SignFlp', &
    'Station-Antenna Identifiers for those where the sign of the signal should be reversed.')
-   Call PrintValues(PolFlp_SAI,'PolFlp_SAI', &
+   Call PrintValues(SAI_PolFlp,'SAI_PolFlp', &
    'Station-Antenna Identifiers for those where the even-odd signals should be interchanged.')
-   Call PrintValues(BadAnt_SAI,'BadAnt_SAI', &
+   Call PrintValues(SAI_BadAnt,'SAI_BadAnt', &
    'Station-Antenna Identifiers for those that are malfunctioning.' )
    Call PrintValues(ExcludedStat,'ExcludedStat', &
    'Mnemonics of the stations that should be excluded.' )
@@ -727,6 +784,13 @@ Program LOFAR_Imaging
    !     Some remaining setup
    If(FitRange_Samples.lt.5) FitRange_Samples=5
    Safety=FitRange_Samples
+   Do j=1,ExcludedStat_max
+      If(ExcludedStat(j).eq.'     ') exit
+      Call Field_Mnem2ID(ExcludedStat(j),ExcludedStatID(j))
+      !ExcludedStatID(j)=LFR_Mnem2ID(ExcludedStat(j))
+      write(2,*) 'Excluded:',j,ExcludedStatID(j),ExcludedStat(j)
+   enddo
+   !
    ! obtain the number of antennas and stations used in tis LOFAR recording
    Call AntennaCount(LAnt_nrMax,  Used_LStationNr, HAnt_nrMax, Used_HStationNr)
    Ant_nrMax=LAnt_nrMax+HAnt_nrMax
@@ -737,22 +801,16 @@ Program LOFAR_Imaging
 !     t_ccorr(i)=i ! time axis needed for spline interpolation of CrossCorrelation
 !   Enddo
    !write(2,*)'refractivity=',Refrac-1.
-   SgnFlp_nr=count(SignFlp_SAI.gt.0)
-   PolFlp_nr=count(PolFlp_SAI.gt.0)  !first pole-flip, then bad antenna
-   BadAnt_nr=count(BadAnt_SAI.gt.0)
-   If(any(mod(PolFlp_SAI,2) .eq. 1,1) ) Then
+   SignFlp_nr=count(SAI_SignFlp.gt.0)
+   PolFlp_nr=count(SAI_PolFlp.gt.0)  !first pole-flip, then bad antenna
+   BadAnt_nr=count(SAI_BadAnt.gt.0)
+   If(any(mod(SAI_PolFlp,2) .eq. 1,1) ) Then
       write(2,*) 'PolFlp-Ant_nr should be even'
       write(*,*) 'PolFlp-Ant_nr should be even'
    EndIf
    write(2,*) '# PolarizationFlips=',PolFlp_nr,'; # BadAntennas=',BadAnt_nr,CHAR(13)//CHAR(10) ! , &
     !'Color test'//achar(27)//'[95m pink '//achar(27)//'[0m.'
 !
-   Do j=1,ExcludedStat_max
-      If(ExcludedStat(j).eq.'     ') exit
-      ExcludedStatID(j)=LFR_Mnem2ID(ExcludedStat(j))
-      write(2,*) 'Excluded:',j,ExcludedStatID(j),ExcludedStat(j)
-   enddo
-   !
    Do i_dist=1,MaxFitAntD_nr  ! set the maximal distance to be fitted to AntennaRange
       If(MaxFitAntDistcs(i_dist) .gt. AntennaRange) then
          MaxFitAntD_nr=i_dist
@@ -797,7 +855,7 @@ Program LOFAR_Imaging
          StartT_sam(1)=(StartTime_ms/1000.d0)/sample
          write(2,"(20(1x,'='),/)")
          Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-         Call AntennaRead(i_chunk,SourceGuess(:,i_chunk))
+         Call AntennaRead(i_chunk,SourceGuess(:,i_chunk), AntReadErr)
          Call DAssignFFT()
          Stop 'SelectData'
       ! ========1 1 1 1 1 1 1 1 1 1 1
@@ -843,9 +901,9 @@ Program LOFAR_Imaging
          Call GLEplotControl( Submit=.true.)
          !
       CASE(8)   ! ATRID
-         Call ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse)
+         Call ATRID_Option() ! Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse)
          !If(XcorelationPlot) Call GLE_Corr()  ! opens unit 10
-         Call GLEplotControl( Submit=.true.)
+         !Call GLEplotControl( Submit=.true.)
   End SELECT
 
    !stop
@@ -854,8 +912,8 @@ end program LOFAR_Imaging
 
 !=================================
 Subroutine AntennaSanity()
-    use Chunk_AntInfo, only : BadAnt_nr, BadAnt_nr_max, BadAnt_SAI
-    use Chunk_AntInfo, only : PolFlp_nr, PolFlp_nr_max, PolFlp_SAI
+    use Chunk_AntInfo, only : BadAnt_nr, BadAnt_nr_max, SAI_BadAnt
+    use Chunk_AntInfo, only : PolFlp_nr, PolFlp_nr_max, SAI_PolFlp
     use DataConstants, only : DataFolder
     Implicit none
     Integer :: StAntID
@@ -873,12 +931,12 @@ Subroutine AntennaSanity()
             else
                 If(BadAnt_nr.eq.BadAnt_nr_max) stop 'BadAnt_nr max exceeded'
                 BadAnt_nr=BadAnt_nr+1
-                BadAnt_SAI(BadAnt_nr) = StAntID  ! StAntID
+                SAI_BadAnt(BadAnt_nr) = StAntID  ! StAntID
             endif
         Enddo
     endif
     write(2,*) 'BadAnt_nr=',BadAnt_nr
-    write(2,*) 'BadAnt_SAI',BadAnt_SAI(1:BadAnt_nr)
+    write(2,*) 'SAI_BadAnt',SAI_BadAnt(1:BadAnt_nr)
     close(unit=9)
     !
     PolFlp_nr=0
@@ -894,12 +952,12 @@ Subroutine AntennaSanity()
                 If(PolFlp_nr.eq.PolFlp_nr_max) stop 'PolFlp_nr max exceeded'
                 If(mod(StAntID,2) .eq. 1) stop 'PolFlp-Ant_nr should be even'
                 PolFlp_nr=PolFlp_nr+1
-                PolFlp_SAI(PolFlp_nr) = StAntID
+                SAI_PolFlp(PolFlp_nr) = StAntID
             endif
         Enddo
     endif
     write(2,*) 'PolFlp_nr=',PolFlp_nr
-    write(2,*) 'PolFlp_SAI',PolFlp_SAI(1:PolFlp_nr)
+    write(2,*) 'SAI_PolFlp',SAI_PolFlp(1:PolFlp_nr)
     close(unit=9)
     !
     Return

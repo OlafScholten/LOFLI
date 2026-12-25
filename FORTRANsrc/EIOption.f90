@@ -26,7 +26,7 @@ Subroutine EI_Run(GridVolume, BoxFineness)
    Use Interferom_Pars, only : PixPowOpt, FirstTimeInterf, Int_best !                       , NrPixSmPowTr
    use constants, only : dp, ci, pi
    use StationMnemonics, only : Statn_ID2Mnem
-   use Chunk_AntInfo, only : SignFlp_SAI, PolFlp_SAI, BadAnt_SAI
+   !use Chunk_AntInfo, only : SAI_SignFlp, SAI_PolFlp, SAI_BadAnt
    !use GLEplots, only : GLEplotControl
    Use Interferom_Pars, only : Alloc_EInterfImag_Pars, DeAlloc_EInterfImag_Pars
    use CPU_timeUsage, only : CPU_usage
@@ -42,16 +42,19 @@ Subroutine EI_Run(GridVolume, BoxFineness)
    Complex(dp), allocatable :: CMCnu(:,:,:), CMTime_Pix(:,:)
    !
    CALL DATE_AND_TIME (Values=DATE_T)
-   If(FirstTimeInterf) WRITE(2,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A,i1)") (DATE_T(i),i=5,8), ' start Interferometry'
-   WRITE(*,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A)") (DATE_T(i),i=5,8), achar(27)//'[0m'
+   !If(FirstTimeInterf) WRITE(2,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A,i1)") (DATE_T(i),i=5,8), ' start Interferometry'
+   !WRITE(*,"(A,I2,':',I2.2,':',I2.2,'.',I3.3,A)") 'start beaming run@',(DATE_T(i),i=5,8), achar(27)//'[0m'
    !call cpu_time(CPUTime)
-   CALL CPU_usage
+   CALL CPU_usage('Start beaming run')
    !
    !i_chunk=1
    Call EISelectAntennas(i_chunk)  ! select antennas for which there is an even and an odd one.
                   ! uses  1:ChunkNr_dim
    Nr_IntFer=Nr_IntFerCh(i_chunk)
+   !write(2,*) '!Nr_IntFer=',Nr_IntFer
    Call PixBoundingBox(GridVolume, BoxFineness)      !  does not allocate array space, sets IntfNuDim
+   If(N_pix(1,2).gt.1) Write(2,"(A,3F6.2,A,3I3,A,3F6.1,A,F5.2,10(' -'))") 'Grid; grd-d:' &
+         ,d_loc(1:3),', grd-#:',N_pix(1:3,2), ', Box size: p/m',N_pix(1:3,2)*d_loc(1:3),' m, Fineness=',BoxFineness
    Call Alloc_EInterfImag_Pars  ! initialize FFT to appropriate window and allocates many arrays
    Allocate( CMCnu(Nr_IntFer,0:IntfNuDim,1:3),  CMTime_pix(1:2*IntfNuDim,1:3) )
    Call EISetupSpec(Nr_IntFer, IntfNuDim, CMCnu)
@@ -79,6 +82,7 @@ Subroutine EI_Run(GridVolume, BoxFineness)
    EndIf
    !
    Do i_h= N_pix(3,1), N_pix(3,2) ! or distance
+      !Call CPU_usage('!new i_h')
       CALL DATE_AND_TIME (Values=DATE_T)
       If(FirstTimeInterf) WRITE(2,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A,i3)") (DATE_T(i),i=5,8), ' i_height=',i_h
       If(FirstTimeInterf) &
@@ -107,10 +111,13 @@ Subroutine EI_Run(GridVolume, BoxFineness)
             !WRITE(*,"(A,1X,I2,':',I2.2,':',I2.2,'.',I3.3,A)") ' A:',(DATE_T(i),i=5,8), achar(27)//'[0m'
          !endif
          !
+         !Call CPU_usage('!Before EIEngine')
          Call EIEngine(Nr_IntFer, IntfNuDim, CMCnu, CMTime_pix, error)         !InterfEngine
          !
+         !Call CPU_usage('!Before EIAnalyze')
          Call EIAnalyzePixelTTrace(i_N, i_E, i_h, SumWindw, IntfNuDim, CMTime_pix)
          !
+         !If(i_E.eq.1) stop 'EI_run'
       EndDo ! i_E
       EndDo ! i_N
    EndDo   ! Loop over distances or heights
@@ -118,12 +125,12 @@ Subroutine EI_Run(GridVolume, BoxFineness)
    DeAllocate( CMCnu, CMTime_pix )
    !----------------------------------------
    If(FirstTimeInterf) WRITE(2,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A,i3)") (DATE_T(i),i=5,8), ' analyze'
-   WRITE(*,"(A,1X,I2,':',I2.2,':',I2.2,'.',I3.3,A)") ' analyze',(DATE_T(i),i=5,8), achar(27)//'[0m'
+   !WRITE(*,"(A,1X,I2,':',I2.2,':',I2.2,'.',I3.3,A)") ' analyze',(DATE_T(i),i=5,8), achar(27)//'[0m'
    !call cpu_time(CPUTime)
    !CALL SYSTEM_CLOCK(WallCount, WallRate)  !  Wallcount_rate)
    !WallTime=WallCount/WallRate - WallstartTime
    !WRITE(*,"(A,F9.3,F12.6,A)") 'Wall & CPU time:', WallTime, CPUTime, '[s]'  ! count_rate, count_max
-   Call CPU_usage
+   !Call CPU_usage
    !
    !If(FirstTimeInterf) Then
    !EndIf
@@ -351,6 +358,7 @@ End Subroutine EISelectAntennas
 !-----------------------------------------------
 Subroutine EISetupSpec(Nr_IntFer, IntfNuDim, CMCnu)
    ! CMCnu is the frequency dependent Current Moment Contribution of each antenna pair
+   ! Weight should be consistent with choise made in
    ! Needs:
    !   ?
    !--------------------------------------------
@@ -367,6 +375,7 @@ Subroutine EISetupSpec(Nr_IntFer, IntfNuDim, CMCnu)
    Use Interferom_Pars, only : CenLoc, t_shft, t_offsetPow, tMin, tMax
    Use Interferom_Pars, only : alpha, PolBasis !, PowerScale
    use AntFunCconst, only : Freq_min, Freq_max,Ji_p0,Ji_t0,Ji_p1,Ji_t1, Gain ! J_0p,J_0t,J_1p,J_1t,
+   Use Interferom_Pars, only : SetBeamingWeight
    Implicit none
    Integer, intent(in) :: Nr_IntFer, IntfNuDim
    Complex(dp), intent(out) :: CMCnu(1:Nr_IntFer,0:IntfNuDim,1:3)
@@ -378,11 +387,11 @@ Subroutine EISetupSpec(Nr_IntFer, IntfNuDim, CMCnu)
    Real(dp) :: Cur2E(1:3,1:3), E2Cur(1:3,1:3)
    Real(dp) :: Ras(1:3), Vec_p(1:3), Vec_t(1:3), Aip(1:3), Ait(1:3)
    Real(dp) :: HorDist, Thet_r ,Phi_r, dfreq, D, W, dnu, nu
-   Real(dp) :: AntSourceD(1:Nr_IntFer), Weight(1:Nr_IntFer), thet_d(1:Nr_IntFer), Phi_d(1:Nr_IntFer), WNrm
+   Real(dp) :: Weight(1:Nr_IntFer), thet_d(1:Nr_IntFer), Phi_d(1:Nr_IntFer), WNrm, sw, swD  ! AntSourceD(1:Nr_IntFer),
    Real(dp) :: Rtime(1:2*IntfNuDim), AntennaNorm=1.! e-4
    Complex(dp) :: Cnu0(0:IntfNuDim), Cnu1(0:IntfNuDim), Sp, St
    Real(dp) :: AntW(2), NRM
-   Character(len=50) :: FMT_A
+   Character(len=60) :: FMT_A
    Real(dp), external :: tShift_ms
    !Logical :: GainFactor=.false.
    !Logical :: GainFactor=.true.
@@ -394,56 +403,57 @@ Subroutine EISetupSpec(Nr_IntFer, IntfNuDim, CMCnu)
    Cur2E(:,:)=0.
    If(FirstTimeInterf) write(2,*) 'Nr_IntFer=',Nr_IntFer
    Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
-      i_ant=IntFer_ant(j_IntFer,i_chunk)  ! Refers to even antenna
-      !write(2,*) i_ant, j_IntFer, Ant_pos(:,i_ant,i_chunk)
-      Ras(1)=(CenLoc(1)-Ant_pos(1,i_ant,i_chunk))/1000.
-      Ras(2)=(CenLoc(2)-Ant_pos(2,i_ant,i_chunk))/1000.
-      Ras(3)=(CenLoc(3)-Ant_pos(3,i_ant,i_chunk))/1000.
-      HorDist= Ras(1)*Ras(1) + Ras(2)*Ras(2)  ! =HYPOT(X,Y)
-      AntSourceD(j_IntFer)=sqrt(HorDist + Ras(3)*Ras(3))
-      HorDist=sqrt( HorDist ) ! =HYPOT(X,Y)
-      Thet_r=atan(HorDist,Ras(3))  ! Zenith angle
-      Phi_r=atan2( Ras(2) , Ras(1) )  ! \phi=0 = north
-      Thet_d(j_IntFer)=Thet_r*180/pi
-      Phi_d(j_IntFer)=Phi_r*180/pi
+      Call SetBeamingWeight(j_IntFer,i_chunk, CenLoc, sw, swD, Thet_d(j_IntFer), Phi_d(j_IntFer), Vec_p, Vec_t, Cur2E)
       If(j_IntFer.eq.1) Then
-         Weight(1)= AntSourceD(1)*AntSourceD(1)/(Ras(3)*Ras(3)*Nr_IntFer)  ! to normalize at unity for the reference antenna and A=(1,1,0)
-         WNrm = AntSourceD(1)*AntSourceD(1)/(Ras(3)*Ras(3)*Nr_IntFer)  ! to normalize at unity for the reference antenna and A=(1,1,0)
+         WNrm = Nr_IntFer/(swD*swD)  ! to normalize at unity for the reference antenna and A=(1,1,0)
       EndIf
-      !Weight(j_IntFer)= Ras(3)*Ras(3)*Weight(1)/(AntSourceD(j_IntFer)*AntSourceD(j_IntFer)) ! changed Febr 2022 to make it more similar to 1/noise power
-      Weight(j_IntFer)= Ras(3)*Ras(3)* WNrm /(AntSourceD(j_IntFer)*AntSourceD(j_IntFer)) ! changed Nov 2022 to make it more similar to 1/noise power
-      !Weight(j_IntFer)= Ras(3)*Ras(3)* WNrm*AntSourceD(1)/(AntSourceD(j_IntFer)**3) ! changed Nov 2022 to make it more similar to 1/noise power
-      If((AntSourceD(j_IntFer)/AntSourceD(1)).lt.1. ) Then  ! The factor between E-field and signal is approx square of this
-         Weight(j_IntFer) = Weight(1)
-      EndIf  ! this gives a much smoother and narrower interference max
-      !Write(2,*) j_IntFer,Ant_IDs(i_ant,i_chunk), Statn_ID2Mnem(Ant_Stations(i_ant,i_chunk)), &
-      !      AntSourceD(j_IntFer),Thet_d(j_IntFer),Phi_d(j_IntFer)
-      !
-      ! Calculate Cur2E matrix
-      D=AntSourceD(j_IntFer)*AntSourceD(j_IntFer)
-      w=Weight(j_IntFer)/D ! to account for 1/R_{as}^2 in formula for A
-      Do i=1,3
-         Cur2E(i,i)=Cur2E(i,i)+w
-         Do j=1,3
-            Cur2E(i,j)=Cur2E(i,j)-w*Ras(i)*Ras(j)/D  ! to normalize to \hat{r}_{as}
-         Enddo
-      Enddo
+      Weight(j_IntFer)= WNrm* sw*sw ! sqrt(140) is just scaling factor  sw = swD/D where 1/D is due to signal fall-off
+!
+!      i_ant=IntFer_ant(j_IntFer,i_chunk)  ! Refers to even antenna
+!      !write(2,*) i_ant, j_IntFer, Ant_pos(:,i_ant,i_chunk)
+!      Ras(1)=(CenLoc(1)-Ant_pos(1,i_ant,i_chunk))/1000.
+!      Ras(2)=(CenLoc(2)-Ant_pos(2,i_ant,i_chunk))/1000.
+!      Ras(3)=(CenLoc(3)-Ant_pos(3,i_ant,i_chunk))/1000.
+!      HorDist= Ras(1)*Ras(1) + Ras(2)*Ras(2)  ! =HYPOT(X,Y)
+!      AntSourceD(j_IntFer)=sqrt(HorDist + Ras(3)*Ras(3))
+!      HorDist=sqrt( HorDist ) ! =HYPOT(X,Y)
+!      Thet_r=atan(HorDist,Ras(3))  ! Zenith angle
+!      Phi_r=atan2( Ras(2) , Ras(1) )  ! \phi=0 = north
+!      Thet_d(j_IntFer)=Thet_r*180/pi
+!      Phi_d(j_IntFer)=Phi_r*180/pi
+!      If(j_IntFer.eq.1) Then
+!         Weight(1)= AntSourceD(1)*AntSourceD(1)/(Ras(3)*Ras(3)*Nr_IntFer)  ! to normalize at unity for the reference antenna and A=(1,1,0)
+!         WNrm = AntSourceD(1)*AntSourceD(1)/(Ras(3)*Ras(3)*Nr_IntFer)  ! to normalize at unity for the reference antenna and A=(1,1,0)
+!      EndIf
+!      !Weight(j_IntFer)= Ras(3)*Ras(3)*Weight(1)/(AntSourceD(j_IntFer)*AntSourceD(j_IntFer)) ! changed Febr 2022 to make it more similar to 1/noise power
+!      Weight(j_IntFer)= Ras(3)*Ras(3)* WNrm /(AntSourceD(j_IntFer)*AntSourceD(j_IntFer)) ! changed Nov 2022 to make it more similar to 1/noise power
+!      !Weight(j_IntFer)= Ras(3)*Ras(3)* WNrm*AntSourceD(1)/(AntSourceD(j_IntFer)**3) ! changed Nov 2022 to make it more similar to 1/noise power
+!      If((AntSourceD(j_IntFer)/AntSourceD(1)).lt.1. ) Then  ! The factor between E-field and signal is approx square of this
+!         Weight(j_IntFer) = Weight(1)
+!      EndIf  ! this gives a much smoother and narrower interference max
+!      !Write(2,*) j_IntFer,Ant_IDs(i_ant,i_chunk), Statn_ID2Mnem(Ant_Stations(i_ant,i_chunk)), &
+!      !      AntSourceD(j_IntFer),Thet_d(j_IntFer),Phi_d(j_IntFer)
+!      !
+!      ! Calculate Cur2E matrix
+!      D=AntSourceD(j_IntFer)*AntSourceD(j_IntFer)
+!      w=Weight(j_IntFer)/D ! to account for 1/R_{as}^2 in formula for A
+!      Do i=1,3
+!         Cur2E(i,i)=Cur2E(i,i)+w
+!         Do j=1,3
+!            Cur2E(i,j)=Cur2E(i,j)-w*Ras(i)*Ras(j)/D  ! to normalize to \hat{r}_{as}
+!         Enddo
+!      Enddo
    Enddo
-   If(Nr_IntFer.lt.-200) then
-      !write(2,"(A,F11.3,300F8.2)") 'EISetupSpec(old); W:',Weight(1),Weight(1:Nr_IntFer)/Weight(1)
-      write(2,"(A,F11.3,300F8.2)") 'EISetupSpec(new); W:',Weight(1),Weight(1:Nr_IntFer)/Weight(1)
-      !write(2,"(A,I5,300F8.2)") 'EISetupSpec(try); Weights:',Nr_IntFer,Weight(1:Nr_IntFer)/Weight(1)
-      write(2,"(A,I5,300F8.1)") 'EISetupSpec; distances   :',Nr_IntFer,AntSourceD(1:Nr_IntFer)/AntSourceD(1)
-      write(2,"(A,5x,300I8.3)") 'EISetupSpec; Stations    :',Ant_Stations(IntFer_ant(1:Nr_IntFer,i_chunk),i_chunk)
-   EndIf
    !
    !write(2,*) 'Trace A=', Cur2E(1,1)+Cur2E(2,2)+Cur2E(3,3)
    Call Inverse33(Cur2E,E2Cur, alpha, PolBasis)  ! PolBasis are normalized to unity
-   FMT_A="(A,F9.5,A,'(',2(F7.3,','), F7.3 ,')')"
-   If(FirstTimeInterf) write(2,FMT_A) 'a1:', alpha(1),', ev1:', PolBasis(:,1)
-   If(FirstTimeInterf) write(2,FMT_A) 'a2:', alpha(2),', ev2:', PolBasis(:,2)
-   FMT_A="(A,F7.3,A,'(',2(F7.3,','),F7.3,')',A,F7.3)"
-   If(FirstTimeInterf) write(2,FMT_A) 'a3:', alpha(3),', ev3:', PolBasis(:,3), ', Trace A=',alpha(1)+alpha(2)+alpha(3)
+   D=sqrt( sum(CenLoc(:)*CenLoc(:)) )
+   FMT_A="(A,F9.5,A,'(',2(F7.3,','), F7.3 ,'), .R=', F7.3)"
+   If(FirstTimeInterf) write(2,FMT_A) 'a1:', alpha(1)/alpha(1),', ev1:', PolBasis(:,1), sum(PolBasis(:,1)*CenLoc(:))/D
+   If(FirstTimeInterf) write(2,FMT_A) 'a2:', alpha(2)/alpha(1),', ev2:', PolBasis(:,2), sum(PolBasis(:,2)*CenLoc(:))/D
+   FMT_A="(A,F7.3,A,'(',2(F7.3,','),F7.3,')',A,F7.3,A,F7.3)"
+   If(FirstTimeInterf) write(2,FMT_A) 'a3:', alpha(3)/alpha(1),', ev3:', PolBasis(:,3), ', Trace A=',alpha(1)+alpha(2)+alpha(3), &
+         ', .R=',sum(PolBasis(:,3)*CenLoc(:))/D
    !
    !Call AntFun_Inv(thet_d(1),Phi_d(1)) ! sets ,Ji_p0,Ji_t0,Ji_p1,Ji_t1; Inverse Jones; gives _p & _t polarized fields when contracted with (0.1) voltages
    !w=SUM(ABS(Ji_p0(Freq_min:Freq_max))**2)+SUM(ABS(Ji_p1(Freq_min:Freq_max))**2)+ &
@@ -476,7 +486,7 @@ Subroutine EISetupSpec(Nr_IntFer, IntfNuDim, CMCnu)
       Call RFTransform_CF(RTime,Cnu1(0))
       !
       AntW(:)=0.
-      w=AntennaNorm*Weight(j_IntFer)/AntSourceD(j_IntFer)
+      w=AntennaNorm*Weight(j_IntFer)!/AntSourceD(j_IntFer)
       dnu=100./IntfNuDim   ! [MHz] Jones matrix is stored on 1MHz grid
       Do i_nu=0,IntfNuDim
          nu=i_nu*dnu
@@ -521,6 +531,7 @@ Subroutine EIEngine(Nr_IntFer, IntfNuDim, CMCnu, CMTime_pix, error)
    Use Interferom_Pars, only : i_chunk, IntFer_ant, IntfLead, PixLoc
    use AntFunCconst, only : Freq_min, Freq_max
    use FFT, only : RFTransform_CF2CT
+   use CPU_timeUsage, only : CPU_usage
    Implicit none
    Integer, intent(in) :: Nr_IntFer, IntfNuDim
    Complex(dp), intent(in) ::  CMCnu(Nr_IntFer,0:IntfNuDim,1:3)
@@ -537,13 +548,14 @@ Subroutine EIEngine(Nr_IntFer, IntfNuDim, CMCnu, CMTime_pix, error)
    inu1=Int(Freq_min/dnu)+1
    !inu2=Int(Freq_max/dnu-0.5)+1  ! set integration regime to frequencies within filter band
    inu2=Int(Freq_max/dnu)-1
+   !Call CPU_usage('!before J_int')
    Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
       i_ant=IntFer_ant(j_IntFer,i_chunk)
       Call RelDist(PixLoc(1),Ant_pos(1,i_ant,i_chunk),RDist)
       dt_AntPix=Rdist - Ant_RawSourceDist(i_ant,i_chunk)
       ! check dt_AntPix in range
       If(ABS(dt_AntPix).gt.IntfLead) then
-         !write(2,*) 'Warning, time-shift=',dt_AntPix,'[samples] out of range for pixel',PixLoc
+         write(2,*) 'Warning, time-shift=',dt_AntPix,'[samples] out of range for pixel',PixLoc
          error=-j_IntFer
          CMTime_pix(:,:)=tiny(dnu)
          Return
@@ -554,12 +566,14 @@ Subroutine EIEngine(Nr_IntFer, IntfNuDim, CMCnu, CMTime_pix, error)
    !write(2,*) PixLoc(:),j_IntFer, dphase(j_IntFer-5:j_IntFer)
    !Phase(:)=1.d0
    ! Cnu produced in Subroutine SetupIntfSpec, should be modified for version B
+   !Call CPU_usage('!before i_nu')
    Do i_nu=inu1,inu2   ! Increment frequency spectrum with this antenna
       Do i=1,3
       CMnu_pix(i_nu,i)= SUM(phase(:)*CMCnu(:,i_nu,i))
       Enddo
       phase(:)=phase(:)*dphase(:)
    EndDo
+   !Call CPU_usage('!after i_nu')
    !
    Do i=1,3  ! convert to time
       Call RFTransform_CF2CT(CMnu_pix(0,i),CMTime_pix(1,i) )

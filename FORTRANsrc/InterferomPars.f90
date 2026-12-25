@@ -2,7 +2,7 @@
 Module Interferom_Pars
    use constants, only : dp
    use DataConstants, only : Time_Dim  !, Cnu_dim, DataFolder, OutFileLabel
-   use DataConstants, only : Ant_nrMax, PeakNr_dim, ChunkNr_dim
+   use DataConstants, only : Ant_nrMax, PeakNr_dim, ChunkNr_dim, Used_StationNr
    Implicit none
    Complex(dp) :: CTime_sum(1:Time_dim)  ! should indeed be the large dimension
    integer, parameter :: Nmax_IntFer=300  ! Max number of interference antennas, just sufficient for 17A-1
@@ -68,6 +68,9 @@ Module Interferom_Pars
    Real(dp),save :: dStI, dStI12, dStQ, dStU, dStV, dStI3, dStU1, dStV1, dStU2, dStV2, Chi2pDF
    Complex, save :: Stk_NEh(1:3,1:3)  ! Not double; Stokes parameters in Cartesian frame
    Real(dp), save :: PolZen(3), PolAzi(3), PolMag(3), PoldOm(3) ! analyzed polarization direction, from "PolTestCath"
+   Real(dp), save :: Power3, Power5 ! GLEscript_EFieldCurtain, % of received power for a station that is fitted for one of the polarities worse that 3(5) sigma in chi^2
+   real(dp) :: Chi2Mean ! GLEscript_EFieldCurtain, chi^2/DoF for fit to station means
+   Real(dp), allocatable ::  QPulse_s(:,:)
    !Real(dp), save :: rPolZen(1:3), rPolAzi(1:3), rPolMag(1:3), cPolZen, cPolAzi, cPolMag  ! obsolete
    Logical, save :: RefinePolarizObs ! Calculate polarization observables in cartesian coordinates at interpolated location & write pol. obs.
    Logical, save :: TRIDFile=.True. ! Write .csv and .plt files when running TRI-D
@@ -93,7 +96,11 @@ Module Interferom_Pars
    Real(dp), save :: dnu
    Integer, save :: inu1, inu2
    Real(dp),save :: NormEven, NormOdd
-   Logical ,save :: FirstTimeInterf=.true.
+   Logical, save :: FirstTimeInterf=.true.
+   Logical, save :: MakeCurtainPlot=.false.
+   Logical, save :: MakeContourPlots=.false.
+   Integer :: NrCurtainSources
+   Logical  :: BeamWeightSuppresS=.true.
    !
    contains
 ! --------------
@@ -188,6 +195,7 @@ Module Interferom_Pars
       Allocate( MaxSmPowU2(0:NrPixSmPowTr) )
       Allocate( MaxSmPowV2(0:NrPixSmPowTr) )
       Allocate( RefSmPowTr(0:NrPixSmPowTr) )
+      Allocate( QPulse_s(1:Used_StationNr,1:2) )
       ! since Real(4), single precision, requires 4 bytes.
       ! Integer calculation may cause overflow to the sign bit, or worse, thus convert to real early on
       If(FirstTimeInterf) write(2,"('Storing pixel traces takes ',F10.6,' Gbytes')")  &
@@ -219,6 +227,7 @@ Module Interferom_Pars
       DeAllocate( MaxSmPowI12, MaxSmPowQ, MaxSmPowU, MaxSmPowV, MaxSmPowI3, MaxSmPowU1, MaxSmPowV1, MaxSmPowU2, MaxSmPowV2 )
       DeAllocate( RefSmPowTr, MaxSmPowGrd ) ! , PixSmPowTr, MaxSmPow,  MaxSmPowPix
       DeAllocate( RimSmPow )
+      DeAllocate( QPulse_s )
    End Subroutine DeAlloc_EInterfImag_Pars
 ! ------------------------------------------------
    Subroutine DeAlloc_EInterfAll_Pars
@@ -226,4 +235,81 @@ Module Interferom_Pars
       Call DAssignFFT()                   !>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
       DeAllocate( Cnu_p0, Cnu_t0, Cnu_p1, Cnu_t1 )
    End Subroutine DeAlloc_EInterfAll_Pars
+!=========================
+Subroutine SetBeamingWeight(j_IntFer,i_chunk, VoxLoc, sw, swD, Thet_d, Phi_d, Vec_p, Vec_t, Cur2E)
+! swD is weight for data
+!  sw= weight for model, includes a 1/D
+!  Cur2E is transformation from currentmoments to E-fields (also known as A-matrix)
+!  It is calculated here in the cartesion (NEh) system
+   use constants, only : dp, pi
+!   Use Interferom_Pars, only : IntFer_ant
+   use Chunk_AntInfo, only : Ant_pos
+   Implicit none
+   Integer, intent(in) :: j_IntFer, i_chunk
+   Real(dp), intent(in) :: VoxLoc(1:3)
+   Real(dp), intent(out) :: sw, swD  ! AntSourceD(1:Nr_IntFer),
+   Real(dp), intent(out), optional :: thet_d, Phi_d, Vec_p(1:3), Vec_t(1:3)
+   Real(dp), intent(inout), optional :: Cur2E(1:3,1:3)
+   integer :: i_ant, i, j
+   Real(dp) :: RaS(1:3), Dist, HorDist, Thet_r ,Phi_r, W, D2
+   Real(dp), save :: swD1, sw1
+   !Logical  :: BeamWeightSuppresS=.true.
+   !
+   i_ant=IntFer_ant(j_IntFer,i_chunk)
+   Ras(1)=(VoxLoc(1)-Ant_pos(1,i_ant,i_chunk))/1000.  ! \vec{R}_{antenna to source}
+   Ras(2)=(VoxLoc(2)-Ant_pos(2,i_ant,i_chunk))/1000.
+   Ras(3)=(VoxLoc(3)-Ant_pos(3,i_ant,i_chunk))/1000.
+   HorDist= Ras(1)*Ras(1) + Ras(2)*Ras(2)  ! =HYPOT(X,Y)
+   D2=HorDist + Ras(3)*Ras(3)
+   Dist=sqrt(D2)
+   !
+   !  Station weighting
+   ! Note that swD (weight for data) differs from sw (weight for model) by a factor distance
+   !  since the model weight includes factor 1/D for the signal fall-off with distance
+   If(BeamWeightSuppress) Then    ! should be consistent with "EISetupSpec"
+      ! The model is flat within the core distance and thus the data weight has an additional
+      !  factor D which diminishes weight of near-source antennas which otherwise 'blinds' the
+      !  beaming procedure
+      sw= 11.83216 * ABS( Ras(3) )/D2  ! sqrt(140) is just scaling factor
+      If(j_IntFer.eq.1) sw1=sw
+      If(sw.gt.sw1 ) sw=sw1
+      swD=sw*Dist    ! weighting factor for data, reduces weight of nearby sources to make them less overwhelming (Sept 2026)
+   Else
+      ! The data weight is flat within core distance. This implies that a source close to a single
+      !  station, some distance from the core, will dominate the beaming intensity, reducing sensitivity
+      ! A side effect is that "PixPowOpt= 0" may be blinding for the direction towards the near antenna,
+      !  not for the direction towards the core as is usual. This messes up the intensity landscape.
+      swD= sqrt( (140./(HorDist*HorDist/(Ras(3)*Ras(3))+1.))) ! changed Febr 2022 to make it more similar to 1/noise power (approximate antenna function gain)
+      !sw= sqrt(140.) * ABS( Ras(3) )/D  ! 140 is just scaling factor
+      If(j_IntFer.eq.1) swD1=swD
+      If(swD.gt.swD1 ) Then  ! The factor between E-field and signal is approx square of this
+         swD=swD1 ! changed Febr 2022 to make it more similar to 1/noise power
+      EndIf  ! this gives a much smoother and narrower interference max
+      sw=swD/Dist ! However, data
+   EndIf
+   !
+   If( Present(Thet_d) ) Then
+      HorDist=sqrt( HorDist ) ! =HYPOT(X,Y)
+      Thet_r=atan(HorDist,Ras(3))  ! Zenith angle
+      Phi_r=atan2( Ras(2) , Ras(1) )  ! \phi=0 = north
+      Thet_d =Thet_r*180/pi
+      Phi_d =Phi_r*180/pi
+      !
+      Vec_p(1)=sin(Phi_r)              ; Vec_p(2)=-cos(Phi_r)        ; Vec_p(3)=0.
+      Vec_t(1)=-cos(Thet_r)*Vec_p(2)  ; Vec_t(2)=cos(Thet_r)*Vec_p(1) ; Vec_t(3)=-sin(Thet_r)
+   EndIf
+   !
+   If( Present(Cur2E) ) Then
+   w=sw*sw ! also accounts for 1/R_{as}^2 in formula for A
+      Do i=1,3 ! Also
+         Cur2E(i,i)=Cur2E(i,i) + w
+         Do j=1,3
+            Cur2E(i,j)=Cur2E(i,j) - w*Ras(i)*Ras(j)/D2  ! to normalize to \hat{r}_{as}
+         Enddo
+      Enddo
+   EndIf
+   !
+   Return
+End Subroutine SetBeamingWeight
+!==================================
 End Module Interferom_Pars

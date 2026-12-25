@@ -1,0 +1,159 @@
+!size   26 54
+verSz=15
+horSz=19
+fontSz=1.2
+bsh=3*fontSz
+HorOff=3.
+VerOff=3.
+dB=bsh+horSz
+dH=bsh+verSz
+DotSz=0.6*fontSz
+BDotSz=0.9*fontSz
+MarkSz=1.*fontSz
+size  HorOff+dB VerOff+3*dh
+! ======================================
+file$='CPS'
+if(nargs() > 0 ) then 
+    file$=arg$(1)
+end if
+fileNu$=file$+'_nu.dat'
+filet$=file$+'_t.dat'
+fopen filet$ inchan read
+freadln inchan mark$ theta_d  beta_1  T_1  T_2  T_3 T_strt T_end
+
+set lwidth 0.04
+set font pstr
+set hei fontSz
+
+
+amove HorOff 0.2
+if (mark$ = 'C') then
+write " option C, extent="+format$(T_1*beta_1*.3,"fix 2") "[m], \beta=" beta_1
+amove HorOff VerOff+3*dH-bsh+1.
+write " option C, extent="+format$(T_1*beta_1*.3,"fix 2") "[m], \beta=" beta_1
+else if (mark$ = 'B') then
+write " option B, \beta_1=" beta_1 ", T_1=" T_1 ", T_2=" T_2 ", T_3=" T_3
+else if (mark$ = 'D') then
+write " option D, \beta_1=" beta_1 ", \tau_1=" T_1 ", \tau_2=" T_2 ", a_{fin}=" T_3
+amove HorOff VerOff+3*dH-bsh+1.
+write " option D, \beta_1=" beta_1 ", \tau_1=" T_1 ", \tau_2=" T_2 ", a_{fin}=" T_3
+Else 
+text ????
+end If
+
+V_plot=VerOff+2*dH
+amove HorOff V_plot
+begin graph
+   size horSz verSz
+   vscale 1
+   hscale 1
+   !x2axis !min 0 max 1 hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   xaxis log min 0.003 ! max 5. !hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   !xtitle "t in [ns]"
+   yaxis log min 1e-8 ! max 20
+   data filenu$ d1=c2,c3 d2=c2,c3  ignore 1
+   d1 line color magenta
+!   d2 x2axis line color red
+end graph
+begin key
+    nobox
+    position tr
+    set color black
+    text "\epsilon(\nu)\, uq^2 [J/GHz]"
+end key
+amove xg(.06) V_plot
+rline 0. verSz
+amove xg(2) V_plot+0.5
+text \nu\ [GHz] (log)
+
+V_plot=VerOff+dh
+amove HorOff V_plot
+set color magenta
+begin graph
+   size horSz verSz
+   vscale 1
+   hscale 1
+!   x2axis !min 0 max 1 hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   xaxis min T_strt max T_end   !hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   !xtitle "t in [ns]"
+   yaxis off ! min 0 ! max 20
+   !ylabels off
+   data filet$ d1=c2,c3 d4=c2,c4  d5=c2,c5 ignore 1
+   d1 line color magenta
+end graph
+set color black
+
+V_plot=VerOff+dh
+amove HorOff V_plot
+begin graph
+   size horSz verSz
+   vscale 1
+   hscale 1
+   xaxis min T_strt max T_end   !hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   !xtitle "t in [ns]"
+   yaxis  color green ! min 0 ! max 20
+   y2axis color blue !min 0 max 1 hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   data filet$ d1=c2,c3 d4=c2,c4  d5=c2,c5 ignore 1
+  ! data filet$ d1=c2,c3  ignore 1
+  ! d1 line lstyle 2 color magenta
+   d4 line lstyle 3 lwidth 0.1 color green
+   d5 y2axis lstyle 2 lwidth 0.2 line color blue
+!   d2 x2axis line color red
+end graph
+begin key
+    nobox
+    position tr
+    set color black
+    line color magenta text "E(t) "
+    line lstyle 3 lwidth 0.1 color green text "x(t) [m]"
+    line lstyle 2 lwidth 0.2 color blue text "\beta(t)=v/c"
+    !marker dot  msize BDotSz color red text "R"
+    !marker dot  msize DotSz color blue text "T"
+    !marker dot  msize DotSz color cyan text "V"
+end key
+amove xg(2) V_plot+0.5
+text t [ns]
+
+V_plot=VerOff
+amove HorOff V_plot
+begin graph
+   size horSz verSz
+   vscale 1
+   hscale 1
+   xaxis  color magenta min 0 max 2 ! hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   x2axis  color blue min 0 !max 2 hei fontSz  dticks  0.5 dsubticks .1  ! length=7
+   !xlabels off
+   yaxis ! min 0 ! max 20
+   data filenu$ d1=c2,c3 d2=c2,c3  !ignore 1
+   d1 line color magenta
+   d2 x2axis line color blue
+end graph
+begin key
+    nobox
+    position tr
+    set color black
+    text "\epsilon(\nu) "
+    !marker dot  msize BDotSz color red text "R"
+    !marker dot  msize DotSz color blue text "T"
+    !marker dot  msize DotSz color cyan text "V"
+end key
+amove xg(1.) V_plot+0.5
+text \nu\ [GHz]
+
+
+
+
+!================================================
+set color black
+
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+
+translate -0. -0.5
+! include feyn.gle
+include note.gle
+@note "SrcsTrDprd" ! +"-"+file$
+translate 0 2
+!end rotate

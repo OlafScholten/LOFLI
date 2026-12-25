@@ -165,6 +165,7 @@ for i =1 to NTracks
    ! amove 3 10+i
    ! write fileldr$
    fopen fileldr$ leadr read
+   freadln leadr ! skip 1 line
    set lwidth 0.2
    !SetDiscrColor(i)
    SetDiscrColorPastel(i)
@@ -212,15 +213,18 @@ if(Z>0) then
       istr$ = format$(i, "fix 0")
       fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
       fopen fileldr$ leadr read
+      freadln leadr ! skip 1 line
       set lwidth 0.2
       !SetDiscrColor(i)
       SetDiscrColorPastel(i)
       freadln leadr tL yL xL zL
+      !write tL yL xL zL    !=======================================
       amove xg(xL) yg(zL)
       until feof(leadr)
          freadln leadr tL yL xL zL
          aline xg(xL) yg(zL) 
       next
+      !write tL yL xL zL    !=======================================
       set color black
       set lwidth 0.04
       fclose leadr
@@ -259,6 +263,7 @@ if(Z>0) then
       istr$ = format$(i, "fix 0")
       fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
       fopen fileldr$ leadr read
+      freadln leadr ! skip 1 line
       set lwidth 0.2
       !SetDiscrColor(i)
       SetDiscrColorPastel(i)
@@ -311,6 +316,7 @@ for i =1 to NTracks
   istr$ = format$(i, "fix 0")
   fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
   fopen fileldr$ leadr read
+  freadln leadr ! skip 1 line
   set lwidth 0.2
    !SetDiscrColor(i)
    SetDiscrColorPastel(i)

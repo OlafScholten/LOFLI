@@ -1,6 +1,6 @@
 
 &Parameters 
- RunOption='TRI-D' ,
+ RunOption='ATRID' ,
  IntfSmoothWin = 30  ! 20 5
   Calibrations="Fld19A-1plane-202408220925.cal" ! FldCal  T  2.27  
  BadAnt_SAI=   3048,   3054,   3055,  13090,  21049,  24062,  26054,  32049,  32072, 161084
@@ -8,20 +8,21 @@
              188049, 188091, 189054, 189084, !130054, 
  SignFlp_SAI=   161072, 161073, ! 130085  !, 130054, 130084
  !PolFlp_SAI=    130084 ! 150090 ! 
- ExcludedStat= 'RS210', 'RS509', 'RS508'  ! Too large distance to give a consistent calubration, pulse shape in RS210 is often different.
  AntennaRange=100.  ! [km]
 
- Simulation="simulation/Discr"
-! TimeBase=850.
-! Simulation="simulation/S1-1"
+ PixPowOpt= 1     ! =0=default: Intensity=sum two transverse polarizations only; =1: Intensity=sum all polarizations weighted with alpha == intensity of F vector; =2: Intensity=sum all three polarizations, including longitudinal with the full weight
+ Simulation="simulation/PT"
+ Chi2_Lim=5.4, IVol_Lim=30., BoxFineness_coarse=2, BoxSize_coarse=15.,  NoiseLevel=2.
+ OutFileLabel="PT4-1"  &end   
+  -0.011   -9.000  -23.000    9.000  .16
+- - - -  ------------------------------------------- nohup ./Simulate.sh  >Simulate.log 2>&1  &   
 
- PixPowOpt=0, NoiseLevel=0.0001,  OutFileLabel="Disc"  &end  !  Ia=00.1      
-S  -0.011   23223.66  -41863.76    8056.60,  ! OutFileLabel="1577Z"  
-C   30 1., 20 1.5, 10  3. ! N_phi, d_N, N_theta, d_E, N_R, d_h[m]  GB = % of memory at max, 
-F 3180 180 10   ! Ini [samples] starting loc & window for summing power  & PlotAmplitude
-F 2960 800 10   ! Ini [samples] starting loc & window for summing power  & PlotAmplitude
-F 2560 800 10   ! Ini [samples] starting loc & window for summing power  & PlotAmplitude
-C   20 5., 18 5., 9  250. ! N_phi, d_N, N_theta, d_E, N_R, d_h[m]  GB = % of memory at max, 
+
+ Simulation="simulation/X"
+ Chi2_Lim=2.4, IVol_Lim=30., BoxFineness_coarse=4.0, BoxSize_coarse=20.,  NoiseLevel=10.
+ OutFileLabel="ST2"  &end   
+  -0.011   -2.985   -33.887  5.08  .3
+- - - -  -------------------------------------------
 
  PixPowOpt=0, NoiseLevel=0.001,  OutFileLabel="Disc"  &end  !  Ia=00.1      
 S  -0.011   -416., 559.,  45000.,  ! OutFileLabel="1577Z"  

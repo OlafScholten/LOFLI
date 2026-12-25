@@ -41,7 +41,7 @@ Subroutine SourceFind(TimeFrame,SourceGuess,units)
    use FitParams, only : N_FitStatTim, Nr_TimeOffset, PulsPosCore, CalcHessian, N_EffAnt, Max_EffAnt  ! N_FitPar_max,
    use FitParams, only : FullSourceSearch, SigmaGuess, SpaceCov
    use StationMnemonics, only : Statn_ID2Mnem!, LOFAR_Mnem2ID
-   use Explore_Pars, only : NMin, NMax, Emin, EMax
+   use Explore_Pars, only : QualGoodSrcs, NMin, NMax, Emin, EMax
    Implicit none
    Real(dp), intent(in) :: SourceGuess(3)
    Integer, intent(in) :: TimeFrame  !  used to generate unique pulse-number
@@ -71,7 +71,7 @@ Subroutine SourceFind(TimeFrame,SourceGuess,units)
    Call Find_unique_StatAnt()
    Call GetRefAnt(i_chunk)
    !
-   Call DualPeakFind(PeaksPerChunk, i_chunk, PeakD_nr, PeakSP, PeakSWl, PeakSWu, PeakSAmp)
+   Call DualPeakFind(PeaksPerChunk, i_chunk, PeakD_nr, MaxPeaksPerChunk, PeakSP, PeakSWl, PeakSWu, PeakSAmp)
    ! returns peakposition in reference antenna, inunits of [LBA samples]
    !
    N_FitStatTim= 0   ! Do not fit any station/antenna timing
@@ -135,11 +135,14 @@ Subroutine SourceFind(TimeFrame,SourceGuess,units)
             ', ampl=',PeakSAmp(i_peakS,i_eo),'=================='
          !production=.false.
          !
+         !stop
+         !
          CCShapeCut=0.1  ! do not cut on shape of Cross Correlation function
+         !write(2,*) '!FullSourceSearch=', FullSourceSearch
          If(FullSourceSearch) then
             i_distmin=2
             DistMax=MaxFitAntDistcs(i_distmin) ! Distance will effectively be limited in 'SourTryal' by the value of 'FitRange'
-            !write(2,*) '! Entering SourceTryal_v2:',DistMax
+            !write(2,*) '! Entering SourceTryal_v2:',DistMax, i_peakS
             Call SourceTryal_v2(DistMax,i_peakS, NoSourceFound)
             !write(2,*) '! Return from SourceTryal_v2, NoSourceFound:',NoSourceFound
             If(NoSourceFound.ne.0) Then
@@ -230,7 +233,7 @@ Subroutine SourceFind(TimeFrame,SourceGuess,units)
                Call CleanPeak(i_eo,Peakpos_0,SourcePos(1,1),Wl,Wu, OutOfRange) ! clean peak only when decent source location was obtained
                PeakNrFound=PeakNrFound+1
                Station_OutOfRange(1:Nr_UniqueStat)=Station_OutOfRange(1:Nr_UniqueStat)+ OutOfRange(1:Nr_UniqueStat)
-               If(FitQual.lt.25.) then
+               If(FitQual.lt.QualGoodSrcs) then
                   NMin = Min(NMin,SourcePos(1,1)/1000.) ! Extremes in [km]
                   EMin = Min(EMin,SourcePos(2,1)/1000.)
                   NMax = Max(NMax,SourcePos(1,1)/1000.)
@@ -240,14 +243,15 @@ Subroutine SourceFind(TimeFrame,SourceGuess,units)
                !
                !searching for good peaks to be used for improving calibration
                !If(i_peakS.lt.10 .and. wl.le.10 .and. Wu.le.10) &
-               If(i_peakS.lt.10 .and. (FitQual .lt. ChiSq_lim/2.) ) Then ! write to 5star file
+        !       If(i_peakS.lt.10 .and. (FitQual .lt. ChiSq_lim/2.) ) Then ! write to 5star file
+               If(i_FvStr.lt.10 .and. (FitQual .lt. ChiSq_lim/2.) ) Then ! write to 5star file
                   i_FvStr=i_FvStr+1
                   Write(18,"('C',i2,' 2 1',I8,3(F10.1,','),F12.5,';',f9.3,',',2(I4,','),I7,',',2(I3,','),2I3)") &
                      i_FvStr, Peakpos_0, SourcePos(:,1), &
                      (StartT_sam(1)+Peakpos_0)*sample-DistMax*RefracIndex(SourcePos(3,1))/c_mps , FitQual &
                      ,  N_EffAnt, Max_EffAnt, PeakSAmp(i_peakS,i_eo), Wl, Wu, i_eo, i_peakS
                EndIf
-               If(wl.le.5 .and. Wu.le.5 .and. FitQual.lt. 20. .and. i_cal .lt.10) Then ! see for a possible 5-star source
+               If(wl.le.5 .and. Wu.le.5 .and. (FitQual.lt. ChiSq_lim/4.) .and. i_cal .lt.10) Then ! see for a possible 5-star source
                   If(PeakSAmp(i_peakS,i_eo).gt.PeakSAmp(1,i_eo)/10.) then
                !StartT_sam(1)=(StartTime_ms/1000.)/sample + (TimeFrame-1)*(Time_dim-2*EdgeOffset)  ! in sample's
                   If(i_eo.eq.0) Then
@@ -283,12 +287,12 @@ Subroutine SourceFind(TimeFrame,SourceGuess,units)
       EndDo !  i_peakS=1,PeaksPerChunk
       write(units(i_eo)+10,"(I8,',',F8.2,',',I4,',',I4,',',I4)") TimeFrame, StartT_sam(i_chunk)*1000.d0*sample, &
          PeakNrSearched, PeakNrFound, PeakNrGood
-      write(2,"(A, I5,A,I4,A,I4)") 'located pulses=', PeakNrSearched, ', of which', PeakNrFound, &
-         ' passed criteria, # with chi^2<25=', PeakNrGood
+      write(2,"(A, I5,A,I4,A,F5.1,A,I4)") 'located pulses=', PeakNrSearched, ', of which', PeakNrFound, &
+         ' passed criteria, # with chi^2<', QualGoodSrcs ,' :', PeakNrGood
       write(*,*) 'located pulses', PeakNrSearched, PeakNrFound, PeakNrGood
       !
       CALL DATE_AND_TIME (Values=DATE_T)
-      WRITE(*,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A)") (DATE_T(i),i=5,8), achar(27)//'[0m'
+      !WRITE(*,"(1X,I2,':',I2.2,':',I2.2,'.',I3.3,A)") (DATE_T(i),i=5,8), achar(27)//'[0m'
       !write(*,*) ' ', achar(27)//'[0m'
    Enddo ! i_eo=0,1
    flush(unit=18)
@@ -443,14 +447,14 @@ Subroutine CleanPeak(i_eo_in,PeakPos,SourcePos,Wl,Wu, OutOfRange)
    Return
 End Subroutine CleanPeak
 !=====================================
-Subroutine DualPeakFind(PeakS_dim, i_chunk, PeakD_nr, PeakSP, PeakSWl, PeakSWu, PeakSAmp)
+Subroutine DualPeakFind(PeakS_dim, i_chunk, PeakD_nr, Pk_dim, PeakSP, PeakSWl, PeakSWu, PeakSAmp)
 ! To optimize:
 !  - "Time_dim=20" seems pretty realistic for the total width of the pulse, maybe reduce to 15?
 !  v13: Excluded region around peak adjusted
 !PeakSP:  ! peak time [LBA-samples in this chunk] in the reference antenna
           ! could also be called Peak_TiRC = Time in Referenceantenna Chunk [LBA samples]
 !
-   use Chunk_AntInfo, only : PeaksPerChunk !, PeakSP, PeakSWl, PeakSWu, PeakSAmp, PeakD_nr
+   use Chunk_AntInfo, only : PeaksPerChunk, MaxPeaksPerChunk !, PeakSP, PeakSWl, PeakSWu, PeakSAmp, PeakD_nr
     use Chunk_AntInfo, only : Ant_Stations   ! PeakSPw, SPeak
    use Chunk_AntInfo, only :  Ant_IDs, Ant_Pos, Ant_nrMax, RefAnt, TimeFrame !, CTime_spectr,NoiseLevel
    use ThisSource, only : Dual, Tref_dim
@@ -460,15 +464,15 @@ Subroutine DualPeakFind(PeakS_dim, i_chunk, PeakD_nr, PeakSP, PeakSWl, PeakSWu, 
    use DataConstants, only : Production
    use Chunk_AntInfo, only : LHBASet
    Implicit none
-   Integer, intent(in) :: PeakS_dim, i_chunk
-   Integer, intent(out) :: PeakSWu(PeakS_dim,0:2), PeakSWl(PeakS_dim,0:2), PeakSP(PeakS_dim,0:2)  ! Peaks positions
-   Integer, intent(out) :: PeakSAmp(PeakS_dim,0:2)  ! Peaks amplitude in ref station
+   Integer, intent(in) :: PeakS_dim, i_chunk, Pk_dim
+   Integer, intent(out) :: PeakSWu(Pk_dim,0:2), PeakSWl(Pk_dim,0:2), PeakSP(Pk_dim,0:2)  ! Peaks positions
+   Integer, intent(out) :: PeakSAmp(Pk_dim,0:2)  ! Peaks amplitude in ref station
    Integer, intent(out) :: PeakD_nr    ! Nr of peaks found in both even & odd antennas
    real(dp), parameter :: safe=1.d-8 ! Almost =0, used for bookkeeping of signals found
    !Integer, parameter :: W_low= 6 ! half the smallest distance between peaks
    Integer, parameter :: W_low= 3 ! Min value for Wl & Wu; (Wl,Wu) + Tref_dim/2 = half the smallest distance between peaks
    !
-   Integer :: PeakSPw(PeakS_dim,0:1) , SPeak(PeakS_dim,1:4,0:1)
+   Integer :: SPeak(PeakS_dim,1:4,0:1)  ! PeakSPw(PeakS_dim,0:1) ,
 
    integer :: i, j, k, i_ant, i_eo, i_loc, i_Peak, i_type, j_type
    integer :: ST_Dim, ST_Edge, toSample ! SampleTime-dimension & Edge
@@ -533,7 +537,7 @@ Subroutine DualPeakFind(PeakS_dim, i_chunk, PeakD_nr, PeakSP, PeakSWl, PeakSWu, 
             PeakSP(i_peak,i_eo)=PSP
             PeakSWu(i_peak,i_eo)=Wu
             PeakSWl(i_peak,i_eo)=Wl
-            PeakSPw(i_peak,i_eo)=PSP + Wu-Wl
+            !PeakSPw(i_peak,i_eo)=PSP + Wu-Wl
             !HEnvel(PSP - Separation:PSP + Separation)=-safe  ! zero the test spectrum around the peak just found
             !HEnvel(PSP - Wl - Tref_dim/2:PSP + Wu + Tref_dim/2)=-safe  ! zero the test spectrum around the peak just found
             HEnvel(PSP - Wl-W_low:PSP + Wu +W_low )=-safe  ! zero the test spectrum around the peak just found over an interval that matches that of "CleanPeak"

@@ -83,7 +83,7 @@ begin graph
    xlabels off
    yaxis min 0 max +180 nofirst
    y2axis min 0 max 1 nofirst
-   data dfileang$ d1=c1,c8  d2=c1,c10 d12=c1,c12  d22=c1,c14 ignore 1
+   data dfileang$ d1=c1,c8  d2=c1,c10 d12=c1,c12  d22=c1,c14   d13=c1,c16  d23=c1,c18 ignore 1
    !let d3=cos(d1*pi/180.)
    !let d4=d3-cos((d1-d2)*pi/180.)
    !let d32=cos(d12*pi/180.)
@@ -97,6 +97,7 @@ begin graph
    If N_slice > N_max Then
       d12 marker dot  msize DotSz err d22 errwidth .1  color coral
       d1 marker dot  msize DotSz err d2 errwidth .1  color crimson
+      d13 marker dot  msize DotSz err d23 errwidth .1  color gold
       !d32 marker dot  msize DotSz err d42 errwidth .1  color coral
       !d3 marker dot  msize DotSz err d4 errwidth .1  color crimson
    Else
@@ -131,10 +132,11 @@ begin graph
    d8 line lstyle 1 lwidth 0.01 color red
    let d7=-90
    d7 line lstyle 1 lwidth 0.01 color blue
-   data dfileang$ d1=c1,c9  d2=c1,c10 d12=c1,c13  d22=c1,c14 ignore 1
+   data dfileang$ d1=c1,c9  d2=c1,c10 d12=c1,c13  d22=c1,c14  d13=c1,c17  d23=c1,c18  ignore 1
    If N_slice > N_max Then
       d12 marker dot  msize DotSz err d22 errwidth .1  color coral
       d1 marker dot  msize DotSz err d2 errwidth .1  color crimson
+      d13 marker dot  msize DotSz err d23 errwidth .1  color gold
    Else
       d12 marker circle  msize MarkSz   err d22 errwidth .1 lstyle 2 color green
       d1 marker circle  msize MarkSz   err d2 errwidth .1 lstyle 3 color red

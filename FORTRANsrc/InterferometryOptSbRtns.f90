@@ -48,6 +48,13 @@ End Subroutine Carth2Pol
 Subroutine GridPhaseChange(RMSW, IO_control)
 ! Prepatory work for PixBoundingBox
    ! Check max time shift for neighboring pixels; should ideally differ by 1 sample for neighboring pixels
+   ! Should be calculated using the same weighting schemeas used in the calculation of the A-matrix (wap_PB & wat_PB in "EI_PolGridDel")
+   ! - Used there: sw/D where sw is estimate for 1/noise;
+   ! - no limit on D;
+   ! - sw=sqrt(140*h^2/D^2) when value is smaller than that for the ref. antenna
+   ! Experience from "GridPhaseChange" is that this procedure strongly outweihts the station close to the source,
+   !  thus limiting the effects of the other stations, a cap on 1/D helps
+   !
    ! Calculate approximate bounding box of pixel image
    !  Needs
    !     call SelectIntfAntennas  first
@@ -58,18 +65,20 @@ Subroutine GridPhaseChange(RMSW, IO_control)
    Use Interferom_Pars, only : i_chunk, IntFer_ant, Nr_IntFerMx, Nr_IntFerCh
    Use Interferom_Pars, only : CenLoc, CenLocPol, Polar, d_loc, Diff, N_pix
    Use Interferom_Pars, only : xMin, xMax, yMin, yMax, zMin, zMax
+   Use Interferom_Pars, only : SetBeamingWeight
    !Use Interferom_Pars, only : SumStrt, SumWindw, IntfDim, IntfNuDim, IntfLead, IntfBase
    Implicit none
    Real(dp), intent(out) :: RMSW(1:3)
    Logical, intent(in) :: IO_control
    Real(dp) :: PixLoc(1:3), PixLocPol(1:3), t_shft, RDist
-   Real(dp) :: t_n, t_p, mean, RMS, meanW, Weight, D, W, AW2
+   Real(dp) :: t_n, t_p, mean, RMS, meanW, Weight, D, W, AW2, height, sw, swD
    Integer :: i, i_ant, j_IntFer, Nr_IntFer
    !
    PixLoc(:)=CenLoc(:)
    xMin=+99999 ; xMax=-99999; yMin=+99999; yMax=-99999; zMin=+99999; zMax=-99999 !; tMin, tMax,
    !Err(:)=0.
    Nr_IntFer=Nr_IntFerCh(i_chunk)
+   !write(2,*) '!GridPhaseChange, Nr_IntFer',Nr_IntFer
    Do i=1,3
       If(polar) then
          PixLocPol(:)=CenLocPol(:)
@@ -89,12 +98,9 @@ Subroutine GridPhaseChange(RMSW, IO_control)
          t_shft=Rdist - Ant_RawSourceDist(i_ant,i_chunk)    ! units of samples
          if(t_shft.lt.t_n) t_n=t_shft
          if(t_shft.gt.t_p) t_p=t_shft
-         D=sqrt(sum( (PixLoc(1:3)-Ant_pos(1:3,i_ant,i_chunk))**2 ))
-         !Weight=Weight + 1./D
-         !MeanW=MeanW+t_shft/D
-         !RMSW(i)=RMSW(i) + t_shft*t_shft/(D*D)
-         ! 1 Jan 2026: more correctly
-         W=1/D       ! may also be 1/D^2
+         !
+         Call SetBeamingWeight(j_IntFer,i_chunk, PixLoc, sw, swD)
+         W=sw
          Weight=Weight + W
          MeanW=MeanW + t_shft*W
          RMSW(i)=RMSW(i) + t_shft*t_shft*W   ! 1 Jan 2026: more correctly
@@ -114,9 +120,10 @@ Subroutine GridPhaseChange(RMSW, IO_control)
       MeanW=MeanW/Weight      ! 1 Jan 2026: more correctly
       RMSW(i)=RMSW(i)/Weight  ! 1 Jan 2026: more correctly
       RMSW(i)=5.*sqrt(RMSW(i)-MeanW*MeanW) ! 1 Jan 2026: more correctly ! Factor is bandwidth*sample_time=10 10^6 [1/s] * 5 10^-9 [s] *100%=5 %
-      Weight=Weight/Nr_IntFer   ! 1 Jan 2026: more correctly
-      If(IO_control) write(2,"(A,i2,2f7.2,A,f6.2,f7.3,A,f9.5,A,3f7.2,A)") 'min & max time shift [samples] per pixel',i, &
-         t_n, t_p,', RMS=', RMS, RMSW(i), '%, for d(i)=',d_loc(i),', d(N,E,h)=',Pixloc(:)-CenLoc(:),'[m]'
+      !Weight=Weight/Nr_IntFer   ! 1 Jan 2026: more correctly
+      If(IO_control) write(2,*) '!GridPhaseChange, m-time ms-time', MeanW, RMSW(i)
+      If(IO_control) write(2,"(A,i2,2f7.2,A,f6.2,f7.3,A,f9.5,A,3f7.2,A,I4)") 'min & max time shift [samples] per pixel',i, &
+         t_n, t_p,', RMS=', RMS, RMSW(i), '%, for d(i)=',d_loc(i),', d(N,E,h)=',Pixloc(:)-CenLoc(:),'[m], Nr_Interf=',Nr_IntFer
       diff(i) =t_p      ! needed to calculate lead-time for complete grid
       !Err(:)=Err(:) + (Pixloc(:)-CenLoc(:))**2/(RMS*RMS)
       xMin=min(xmin,CenLoc(2)+N_pix(i,1)*abs(CenLoc(2)-PixLoc(2))); xMax=max(xMax,CenLoc(2)+N_pix(i,2)*abs(CenLoc(2)-PixLoc(2)))
@@ -137,16 +144,18 @@ Subroutine PixBoundingBox(GridVolume, BoxFineness)
    ! ------------------------------------
    use constants, only : dp,pi
    use DataConstants, only : Time_Dim
-   use Chunk_AntInfo, only : Ant_pos, Ant_RawSourceDist  ! CTime_spectr, Ant_Stations, Ant_IDs, Ant_nr,
-   Use Interferom_Pars, only : i_chunk, IntFer_ant, Nr_IntFerMx, Nr_IntFerCh
+   !use Chunk_AntInfo, only : Ant_pos, Ant_RawSourceDist  ! CTime_spectr, Ant_Stations, Ant_IDs, Ant_nr,
+   !Use Interferom_Pars, only : i_chunk, IntFer_ant, Nr_IntFerMx, Nr_IntFerCh
    Use Interferom_Pars, only : CenLoc, CenLocPol, Polar, d_loc, Diff, N_pix
-   Use Interferom_Pars, only : xMin, xMax, yMin, yMax, zMin, zMax, FirstTimeInterf
+   !Use Interferom_Pars, only : xMin, xMax, yMin, yMax, zMin, zMax
+   Use Interferom_Pars, only : FirstTimeInterf
    Use Interferom_Pars, only : SumStrt, SumWindw, IntfDim, IntfNuDim, IntfLead, IntfBase
    Implicit none
    !Integer, intent(in) :: i_chunk
    Real(dp), intent(in) :: GridVolume(1:3), BoxFineness
-   Real(dp) :: PixLoc(1:3), PixLocPol(1:3), t_shft, RDist
-   Real(dp) ::  RMSW(1:3) !  t_n, t_p,  RMS, Err(3),  Weight, D
+   !Real(dp) :: PixLoc(1:3)!, PixLocPol(1:3) !, t_shft !, RDist
+   Real(dp) ::  RMSW(1:3), x !  t_n, t_p,  RMS, Err(3),  Weight, D
+   Real(dp) :: GridMaxHRat=3.0
    Integer :: i, i_ant, j_IntFer, Nr_IntFer
    logical :: IO_control
    !
@@ -158,6 +167,12 @@ Subroutine PixBoundingBox(GridVolume, BoxFineness)
       d_loc(1:3)=1.
       Call GridPhaseChange(RMSW, IO_control)
       d_loc(1:3)=BoxFineness/RMSW(1:3)
+      x=min(d_loc(1),d_loc(2))
+      If(d_loc(3).gt.GridMaxHRat*x) Then
+         write(2,*) '!PixBoundingBox:', BoxFineness, GridVolume(:), d_loc(1:3), &
+            ', with height gridsize scaled back to ', GridMaxHRat*x
+         d_loc(3)=GridMaxHRat*x  ! 28 June '26
+      EndIf
       N_pix(1:3,2)=NINT(GridVolume(1:3)/d_loc(1:3))
       !write(2,*) '!PixBoundingBox:', BoxFineness, GridVolume(:), d_loc(1:3), N_pix(1:3,1)
       !Flush(unit=2)
@@ -199,6 +214,7 @@ Subroutine PixBoundingBox(GridVolume, BoxFineness)
    !
    Call GridPhaseChange(RMSW, FirstTimeInterf)
    !
+   !If(.not. FirstTimeInterf) stop 'PixBoundingBox'
    !-----------------------------------------------
    !  setup arrays
    IntfLead=10+(diff(1)*N_pix(1,2)+diff(2)*N_pix(2,2)+diff(3)*N_pix(3,2)) ! Estimate lead and trail buffer length,
@@ -218,6 +234,7 @@ Subroutine PixBoundingBox(GridVolume, BoxFineness)
    Endif
    !
    !write(2,*) diff(:)
+   Flush(unit=2)
    !
    Return
 End Subroutine PixBoundingBox
@@ -230,7 +247,7 @@ Subroutine OutputIntfPowrTotal(RefAntSAI, i_eo)
    !use Chunk_AntInfo, only : TimeBase
    use Chunk_AntInfo, only : CTime_spectr, StartT_sam
    Use Interferom_Pars, only : CTime_sum, SumStrt, SumWindw, polar, N_pix, d_loc, IntfLead, CenLocPol, CenLoc, RimSmPow
-   Use Interferom_Pars, only : PixelPower, N_smth, FirstTimeInterf ! , MaxSmPow
+   Use Interferom_Pars, only : PixelPower, N_smth, FirstTimeInterf, MakeContourPlots ! , MaxSmPow
    Use FitParams, only : AntennaRange
    Use ThisSource, only : Dual
    !Use Interferom_Pars, only : xMin, xMax, yMin, yMax, zMin, zMax, tMin, tMax
@@ -293,7 +310,7 @@ Subroutine OutputIntfPowrTotal(RefAntSAI, i_eo)
          Enddo
       Enddo
       Close(UNIT=30)
-   Else
+   ElseIf(MakeContourPlots) Then
       i=0
       Call WriteBeamingIntensities(i, txt1)
    EndIf
@@ -344,36 +361,38 @@ Subroutine OutputIntfPowrTotal(RefAntSAI, i_eo)
    i=0   ;  If(polar) i=1 ! 0=false; 1=true
    half=(SSm+1.)/2.
    StartTime_ms=StartT_sam(1)*sample*1000.d0  ! in ms
-   If(Dual) then
-      OPEN(UNIT=30,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'_EISpeceo.dat')
-      Write(30,"(f9.3,3(',',f8.3),',',f5.1,',',i2,',',i2,F8.3,g12.4,I4, ' 0')") StartTime_ms, CenLoc/1000., AntennaRange, &
-         SSm, i, t_shft*1000., ABS(SMPowMx), N_smth
-      Do i=0,Time_Dim/SSm-1
-         Pref=0.
-         Psum=0.
-         Do j=1,SSm
-            Pref=Pref + (ABS(CTime_spectr(j+i*SSm,RefAntSAI,i_chunk)))**2  !!/100.  ! to undo the factor that was introduced in antenna-read
-            Psum=Psum + (ABS(CTime_spectr(j+i*SSm,RefAntSAI+1,i_chunk)))**2
+   If(MakeContourPlots) Then
+      If(Dual) then
+         OPEN(UNIT=30,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'_EISpeceo.dat')
+         Write(30,"(f9.3,3(',',f8.3),',',f5.1,',',i2,',',i2,F8.3,g12.4,I4, ' 0')") StartTime_ms, CenLoc/1000., AntennaRange, &
+            SSm, i, t_shft*1000., ABS(SMPowMx), N_smth
+         Do i=0,Time_Dim/SSm-1
+            Pref=0.
+            Psum=0.
+            Do j=1,SSm
+               Pref=Pref + (ABS(CTime_spectr(j+i*SSm,RefAntSAI,i_chunk)))**2  !!/100.  ! to undo the factor that was introduced in antenna-read
+               Psum=Psum + (ABS(CTime_spectr(j+i*SSm,RefAntSAI+1,i_chunk)))**2
+            Enddo
+            write(30,"(f8.3,',',g12.4,',',g12.4)") (i*SSm+half)/200., Pref*1e-4/SSm, Psum*1e-4/SSm
          Enddo
-         write(30,"(f8.3,',',g12.4,',',g12.4)") (i*SSm+half)/200., Pref*1e-4/SSm, Psum*1e-4/SSm
-      Enddo
-      Close(unit=30)
-   Else
-      Write(txt,"('_',i1)") i_eo
-      OPEN(UNIT=30,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'IntfSpec'//TRIM(txt)//'.csv')
-      Write(30,"(f9.3,3(',',f8.3),',',f5.1,',',i2,',',i2,F8.3,F9.2,' 0')") StartTime_ms, CenLoc/1000., AntennaRange, SSm, i, &
-         t_shft*1000., SMPowMx
-      Do i=0,Time_Dim/SSm-1
-         Pref=0.
-         Psum=0.
-         Do j=1,SSm
-            Pref=Pref + (ABS(CTime_spectr(j+i*SSm,RefAntSAI,i_chunk)))**2
-            Psum=Psum + ABS(CTime_sum(j+i*SSm))**2
+         Close(unit=30)
+      Else
+         Write(txt,"('_',i1)") i_eo
+         OPEN(UNIT=30,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'IntfSpec'//TRIM(txt)//'.csv')
+         Write(30,"(f9.3,3(',',f8.3),',',f5.1,',',i2,',',i2,F8.3,F9.2,' 0')") StartTime_ms, CenLoc/1000., AntennaRange, SSm, i, &
+            t_shft*1000., SMPowMx
+         Do i=0,Time_Dim/SSm-1
+            Pref=0.
+            Psum=0.
+            Do j=1,SSm
+               Pref=Pref + (ABS(CTime_spectr(j+i*SSm,RefAntSAI,i_chunk)))**2
+               Psum=Psum + ABS(CTime_sum(j+i*SSm))**2
+            Enddo
+            write(30,"(f8.3,',',g12.4,',',g12.4)") (i*SSm+half)/200., Pref/SSm, Psum/SSm
          Enddo
-         write(30,"(f8.3,',',g12.4,',',g12.4)") (i*SSm+half)/200., Pref/SSm, Psum/SSm
-      Enddo
-      Close(unit=30)
-   Endif
+         Close(unit=30)
+      Endif
+   EndIf
    !
    !--------------------------------------------------------------
    !
@@ -946,7 +965,10 @@ Subroutine WriteBeamingIntensities(i_Slice, txt1)
    OPEN(UNIT=30,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'Interferometer'//txt//'.z')
    Write(30,"(10(A,I4))") '! nx ', N_pix(2,2)-N_pix(2,1)+1, ' ny ', N_pix(1,2)-N_pix(1,1)+1,  &
       ' xmin ', N_pix(2,1), ' xmax ', N_pix(2,2) , ' ymin ', N_pix(1,1) , ' ymax ', N_pix(1,2)
-   !If(FirstTimeInterf) write(2,*) 'OutputIntfPowrTotal:', trim(DataFolder)//TRIM(OutFileLabel)//'Interferometer'//txt//'.z'
+   !If(FirstTimeInterf)
+   !write(2,*) '!OutputIntfPowrTotal:', trim(DataFolder)//TRIM(OutFileLabel)//'Interferometer'//txt//'.z' &
+   !   , '! nx ', N_pix(2,2)-N_pix(2,1)+1, ' ny ', N_pix(1,2)-N_pix(1,1)+1,  &
+   !   ' xmin ', N_pix(2,1), ' xmax ', N_pix(2,2) , ' ymin ', N_pix(1,1) , ' ymax ', N_pix(1,2)
    Do i_N=N_pix(1,1),N_pix(1,2)   ! or Phi  ! Loop over pixels
       write(30,FMT) PixSmPowTr(i_Slice, i_N, N_pix(2,1):N_pix(2,2), i_h)/SlMax
    Enddo
@@ -1149,3 +1171,17 @@ End Subroutine EI_PolarizSlice
     Return
 End Subroutine matinv3
 !----------------------------------------------
+Subroutine CoreRadCoordinates(VoxLoc,NEh2CR)
+   use constants, only : dp
+   Implicit none
+   Real(dp), intent(in) :: VoxLoc(1:3)
+   Real(dp), intent(out):: NEh2CR(1:3,1:3) ! NEh to Core-Radial Basis; NEh2VHR(NEh,VHR)
+   Real(dp)          :: D, HorDist
+   D=SUM(VoxLoc(:)*VoxLoc(:))  ; NEh2CR(:,3)=VoxLoc(:)/sqrt(D)  ! 3=radial, out (North,E=0,h)=> NEh2CR(:,3)~(N,0,h)
+   NEh2CR(1,2)=-VoxLoc(2)  ; NEh2CR(2,2)=VoxLoc(1) ; NEh2CR(3,2)=0.  ! horizontal  NEh2CR(:,2)~(0,N,0) to the right
+   HorDist=NEh2CR(1,2)*NEh2CR(1,2)+ NEh2CR(2,2)*NEh2CR(2,2)  ;  NEh2CR(:,2)=NEh2CR(:,2)/sqrt(HorDist)
+   NEh2CR(1,1)=NEh2CR(2,3)*NEh2CR(3,2)- NEh2CR(3,3)*NEh2CR(2,2) ! vertical tilted toward
+   NEh2CR(2,1)=NEh2CR(3,3)*NEh2CR(1,2)- NEh2CR(1,3)*NEh2CR(3,2)  ! NEh2CR(:,1)~(-h,0,N)
+   NEh2CR(3,1)=NEh2CR(1,3)*NEh2CR(2,2)- NEh2CR(2,3)*NEh2CR(1,2)
+   Return
+End Subroutine CoreRadCoordinates

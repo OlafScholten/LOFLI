@@ -1,7 +1,7 @@
 !Similation input
 &Parameters 
  Antennas="simulation/S1-1", 
- Simulation="simulation/Discr"
+! Simulation="simulation/Discr"
  IntfSmoothWin= 30
  NtSamples=22000
 SrcNrMax = 3000
@@ -9,8 +9,73 @@ TimingErr_ns = 1.
 !TimingErr_ns = 0.01
 !FracGalacNoisePow=0.0001
 ! FracGalacNoisePow=0.999999
-OutFileLabel="Plane_test"
+
+ Simulation="simulation/PT"
+OutFileLabel="PT_test"
 &end
+-1000   -9.00  -23.00    9.000       -90.0 -230.0  300.0   ! for gamma=+30, p=0, 
+Cloud 40. 10. 0.1 30 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+ 2000   -9.00  -23.00    9.000 ,     -90.0 -230.0    0.0   ! for gamma=-20, p=0, first number is time[TS]
+Cloud 40. 10. 0.1 30 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+ 6000   -9.00  -23.00    9.000 ,     -90.0 -230.0  210.0   ! for gamma=+20, p=0, first number is time[TS]
+Cloud 40. 10. 0.1 30 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+10000   -9.00  -23.00    9.000 ,     -90.0 -230.0 +140.0   ! for gamma=+10, p=0, first number is time[TS]
+Cloud 40. 10. 0.1 30 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+14000   -9.00  -23.00    9.000 ,     -90.0 -230.0   45.0   ! for gamma=-10, p=0, first number is time[TS]
+Cloud 40. 10. 0.1 30 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+18000   -9.00  -23.00    9.000 ,     -90.0 -230.0   90.0    ! for gamma=-0, p=0, first number is time[TS]
+Cloud 40. 10. 0.1 30 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+22000   -9.00  -23.00    9.000 ,     -90.0 -230.0  -50.0    ! for gamma=-31, p=0, first number is time[TS]
+xxxx xxxx xxxxxxxx
+-1000   -9.00  -23.00    9.000       -90.0 -230.0  300.0   ! for gamma=+30, p=0, 
+!Rep   100  30              !  Rep:  Time_Interval, N_Construct
+ 2000   -9.00  -23.00    9.000 ,     -90.0 -230.0    0.0   ! for gamma=-20, p=0, first number is time[TS]
+!Rep   100  30              !  Rep:  Time_Interval, N_Construct
+ 6000   -9.00  -23.00    9.000 ,     -90.0 -230.0  210.0   ! for gamma=+20, p=0, first number is time[TS]
+!Rep   100  30              !  Rep:  Time_Interval, N_Construct
+10000   -9.00  -23.00    9.000 ,     -90.0 -230.0 +140.0   ! for gamma=+10, p=0, first number is time[TS]
+!Rep   100  30              !  Rep:  Time_Interval, N_Construct
+14000   -9.00  -23.00    9.000 ,     -90.0 -230.0   45.0   ! for gamma=-10, p=0, first number is time[TS]
+!Rep   100  30              !  Rep:  Time_Interval, N_Construct
+18000   -9.00  -23.00    9.000 ,     -90.0 -230.0   90.0    ! for gamma=-0, p=0, first number is time[TS]
+!Rep   100  30              !  Rep:  Time_Interval, N_Construct
+22000   -9.00  -23.00    9.000 ,     -90.0 -230.0  -50.0    ! for gamma=-31, p=0, first number is time[TS]
+xxxx xxxx xxxxxxxx
+-1000   -9.00  -23.00    9.000       -900.0 -2300.0  3000.0   ! for gamma=+30, p=0, 
+Rep   100  30              !  Rep:  Time_Interval, N_Construct
+ 2000   -9.00  -23.00    9.000 ,     -900.0 -2300.0     0.0   ! for gamma=-20, p=0, first number is time[TS]
+Rep   100  30              !  Rep:  Time_Interval, N_Construct
+ 6000   -9.00  -23.00    9.000 ,     -900.0 -2300.0  2100.0   ! for gamma=+20, p=0, first number is time[TS]
+Rep   100  30              !  Rep:  Time_Interval, N_Construct
+10000   -9.00  -23.00    9.000 ,     -900.0 -2300.0  1400.0   ! for gamma=+10, p=0, first number is time[TS]
+Rep   100  30              !  Rep:  Time_Interval, N_Construct
+14000   -9.00  -23.00    9.000 ,     -900.0 -2300.0   450.0   ! for gamma=-10, p=0, first number is time[TS]
+Rep   100  30              !  Rep:  Time_Interval, N_Construct
+18000   -9.00  -23.00    9.000 ,     -900.0 -2300.0   900.0    ! for gamma=-0, p=0, first number is time[TS]
+Rep   100  30              !  Rep:  Time_Interval, N_Construct
+22000   -9.00  -23.00    9.000 ,     -900.0 -2300.0  -500.0    ! for gamma=-31, p=0, first number is time[TS]
+xxxxxxxxxxxxxxxx
+
+
+ Simulation="simulation/X"
+OutFileLabel="X_test"
+&end
+-1000   -2.985   -33.887  5.08       0.0 0.0 0.0   ! dummy source
+!Rep   100  50              !  Rep:  Time_Interval, N_Construct
+ 2000   -2.980   -33.880   5.085 ,      250.0 3350.0 -50.0   ! for gamma=45, p=0, first number is time[TS]
+10000   -2.985   -33.887  5.08 ,      0.0 0.0 300.0   ! for gamma=45, p=0, first number is time[TS]
+!Rep   100  50              !  Rep:  Time_Interval, N_Construct
+12000   -2.990   -33.89   5.075 ,      250.0 3350.0 -20.0   ! for gamma=45, p=0, first number is time[TS]
+20000   -2.985   -33.887  5.08 ,      0.0 0.0 600.0   ! for gamma=45, p=0, first number is time[TS]
+xxxxxxxxxxxxxxxx
+!    3,    0.050012,    -9.00038  -23.00082    9.00020,   45,     14.6  21.9   2.7  1.64,   75.8   0.9  80.8  18.3  0  -0.384  -0.821   0.197   135.7      83.39  68.57   0.137716
+
+
+
+Cloud 40. 10. 0.1 1000 ! this defines the cloud -- first 3 numbers define its extent (time, space, polar-randomness) and the last the number of sources
+20000  -9000.0,   -23000.0,    9000,      -132.12651577 -337.65665142 -168.90994517   ! for gamma=45, p=0, first number is time[TS]
+
+xxxxxxxxxxxxxxxx
 
  -10000.0  23223.66  -41863.76    8056.60,     -000.1 0. 00.       !  "Hor"    
   1000.0  23223.66  -41863.76    8056.60,     0.0 -600. -600.       !  "Hor"    
@@ -19,14 +84,17 @@ OutFileLabel="Plane_test"
   1200.0  23223.66  -41863.76    8056.60,     00.0 200. 200.       !  "plane"    
   1300.0  23223.66  -41863.76    8056.60,     00.0 200. 200.       !  "plane"    
 
-Rep   100  10              !  Rep:  Time_Interval, N_Construct
- Cloud 10. 2. 0.1 20      !  Cloud:  Spread in time, pos, pol,  N_cloud
+Rep   100  20              !  Rep:  Time_Interval, N_Construct
+ Cloud 10. 2. 0.1 10      !  Cloud:  Spread in time, pos, pol,  N_cloud
  1400.0  23223.66  -41863.76    8056.60,     00.0 70. 70.         ! 
 
 ! Cloud 10. 3. 0.1 100      !  Cloud:  Spread in time, pos, pol,  N_cloud
 ! 1400.0  23223.66  -41863.76    8056.60,     00.0 20. 20.         ! 
 !
  xxxxxxxx 
+! Cloud 10. 2. 0.1 20      !  Cloud:  Spread in time, pos, pol,  N_cloud
+! 1400.0  23223.66  -41863.76    8056.60,     00.0 70. 70.         ! 
+
 
 !
  xxxxxxxx 

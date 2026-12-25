@@ -71,7 +71,7 @@ Subroutine ReadPreDefTr( i_track)
       OPEN(UNIT=22,STATUS='old',ACTION='Read',FILE=trim(PreDefTrackFile),IOSTAT=nxx)
    EndIf
    If(nxx .ne. 0) then
-      write(2,*) 'No predefined track file:',trim(PreDefTrackFile)//trim(extension)
+      write(2,*) 'No usable track file:',trim(PreDefTrackFile)//trim(extension)
       stop
    Endif
    !

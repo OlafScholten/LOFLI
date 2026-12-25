@@ -1,0 +1,106 @@
+sub 2DtimeFSz dt$ ds$ dmin dmax MSze ! Fixed symbos size
+    local DDx = dmax-dmin
+    for i = 1 to ndata(dt$)
+        local x = dataxvalue(ds$,i)
+        local y = datayvalue(ds$,i)
+        local Cscale = (dataxvalue(dt$,i)-dmin)/DDx
+        amove xg(x) yg(y)
+        ClrOld(Cscale)
+        marker fcircle MSze  ! 
+    next i
+    set color black
+end sub
+
+Sub PlotCalScrs i_src
+   local fontSz=0.8
+   local bsh=2.5*fontSz    
+   local HorOff=0.6+bsh
+   local VerOff=0.1+bsh
+   !
+   filedat$='../files/Cal.plt'
+   fopen filedat$ incal read
+   freadln incal NMin NMax EMin EMax hMin hMax tMin tMax   ! there needs to be a trailing space
+   !
+   local B=14     ! abcissa of nirthing v.s. Easting plot
+   local Z=5      ! ordinate of height v.s. easting plot
+   local H=B*(Nmax-Nmin)/(Emax-Emin)
+   !top=VerOff+h+Z+fontSz/2
+   !side=HorOff+B+Z+bsh/3
+   !size   HorOff+B+Z+bsh/3 top ! ----------------------------
+   Begin Box fill white
+      !
+      set lwidth 0.04
+      set font pstr
+      set hei fontSz
+      local MSze=0.3
+      !
+      ! Start plotting
+      !
+      amove HorOff VerOff+h  ! (E-W,h) -------------------------------
+      begin graph
+         size B Z
+         vscale 1
+         hscale 1
+         xaxis min Emin max Emax ! hei fontSz nofirst nolast ! dticks  1 dsubticks .2 hei fontSz nofirst ! length=7
+         yaxis min hmin max hmax hei fontSz nofirst ! dticks  1 dsubticks .2 hei fontSz       ! length=9
+         xlabels off
+         data filedat$ d3=c2,c1 d4=c4,c5     ignore 2
+      end graph
+      dmax = dmaxx(d3)
+      dmin = dminx(d3)
+      2DtimeFSz(d3,d4,dmin,dmax,MSze)
+      amove xg(dataxvalue(d4,i_src)) yg(datayvalue(d4,i_src))
+      marker circle 3*MSze  ! 
+      ! 
+      amove HorOff+b VerOff   ! (h,N-S) -----------------------------
+      begin graph
+         size Z H
+         vscale 1
+         hscale 1
+         xaxis min hmin max hmax hei fontSz nofirst !  dticks  1 dsubticks .2  ! length=7
+         yaxis min Nmin max Nmax hei fontSz  nolast !  dticks  1 dsubticks .2      ! length=9
+         ylabels off
+         xlabels off
+         data filedat$ d3=c2,c1 d4=c5,c3     ignore 2
+      end graph
+      2DtimeFSz(d3,d4,dmin,dmax,MSze)
+      amove xg(dataxvalue(d4,i_src)) yg(datayvalue(d4,i_src))
+      marker circle 3*MSze  ! 
+      
+      amove HorOff VerOff     ! (E-W,N-S) ---------------------------
+      begin graph
+         size B H
+         vscale 1
+         hscale 1
+         xaxis min Emin max Emax hei fontSz ! nolast ! dticks 1 dsubticks .2 hei fontSz !nolast ! length=7
+         yaxis min Nmin max Nmax hei fontSz ! nolast !  dticks 1 dsubticks .2 hei fontSz  nolast     ! length=9
+         axis grid
+         ticks color grey40  lstyle 2
+         xticks length .3
+         yticks length .3
+         xsubticks length .1
+         ysubticks length .1
+         data filedat$ d3=c2,c1 d4=c4,c3   ignore 2
+      end graph
+      2DtimeFSz(d3,d4,dmin,dmax,MSze)
+      amove xg(dataxvalue(d4,i_src)) yg(datayvalue(d4,i_src))
+      marker circle 3*MSze  ! 
+         
+      set hei fontSz
+      set just CC 
+      amove HorOff+0.5*b  VerOff-1.7*fontSz
+      text Easting [km]
+         amove HorOff+0.5*z+B  VerOff-1.7*fontSz
+          text Height [km]
+      
+      amove HorOff-bsh VerOff+0.5*h
+      begin rotate 90
+         text Northing [km]
+         rmove 0.5*h+Z/2 0 
+             text Height [km]
+      end rotate
+      !
+   End Box
+
+End sub
+

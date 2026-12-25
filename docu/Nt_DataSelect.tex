@@ -96,7 +96,94 @@ The calculation of space-time correlations requires positive values for "Corr\_d
 \item \verb!Corr_dtau=!: [km] Time step size for time-distance correlator.
 \end{enumerate*}
 
-\subsection{Output and figures} \seclab{DS-output}.
+\subsection{Interactive option DataSelect} \seclab{DS-output}
+
+
+\begin{figure}[th]
+\includegraphics[ width=0.89\textwidth]{Figs/DS-OpeningScreen}
+	\caption{Opening screen for the interactive mode of DataSelect.}	 \figlab{DS-Open} \end{figure}
+
+The interactive mode is entered by including in the Namelist
+\begin{enumerate*}
+\item \verb! RefineSelection=.true. !
+\end{enumerate*}
+The interactive option works for the impulsive as well as the ATRI-D modes. It does require that during installation of \verb!DataSelect! the \verb!dislin! library was installed and the correct exemption was activated in the \verb!RunProgram! script. If all this was set correctly, a window should open on your screen like shown in \figref{DS-Open}. The displayed image is the image of the flash as determined by the other parameters in the input, including the settings for track finding. The four image panels correspond to the usual panels for the image of the flash, except all axes are of equal length in points of the screen and thus (generally) the aspect ratios will be unequal. The white thin line from the lower left corner is at 45$^\circ$ if the aspect ratio were unity. For the time v.s.\ height panel this does not apply. Unfortunately this window is not scalable by dragging its side or by using cntrl +, maybe in a later version. It can be dragged to a more favorable place on your screen.
+
+\setlength\itemsep{-0.5em}
+The left side of this main window contains a series of buttons. Working our way from the bottom-up, i.e., in reverse order:
+\begin{itemize}
+\setlength\itemsep{-0.5em}
+\item\verb!STOP!; is like an emergency brake and the job is killed.
+\item\verb!Leave!; continue with data select and leave the interactive mode.
+\item\verb!GLE plots!; produce the usual GLE plots and continue in the interactive mode.
+\item\verb!Re-Plot!; renew the plots for the present settings of the parameters.
+\item A pull down menu for the {\bf Track Reconstruction option}:
+   \begin{itemize}
+   \setlength\itemsep{-0.5em}
+   \item \verb!Re-use binned track!\hspace{2em} The locations of the drawn tracks have been stored in intervals of \verb!Dt_MTL!=\verb!TimeWin!~ms, and these are used as seeds for obtaining the tracks.
+   \item \verb!Track from scratch !\hspace{2em} Use the setting for the track-seeds as were obtained in the last restore.
+   \item \verb!Keep tracks as is  !\hspace{2em} Do not recalculate tracks, and keep the present ones.
+   \end{itemize}
+\item A pull down menu for the {\bf Display option}:
+   \begin{itemize}
+   \setlength\itemsep{-0.5em}
+   \item \verb!All Tracks!\hspace{2em} Give the overview plot like was generated at the start.
+   \item \verb!Track #   ! \hspace{2em} Show details of a particular track, will open another window.
+   \item \verb!New track !\hspace{2em} Allows for generating the track-seeds for a new track.
+   \end{itemize}
+\item Multiple entries \verb!Bounding Boxes! till \verb!TrNrMin!: parameters that govern selection criteria for the sources that are shown as well as for calculating the tracks.
+\item A pull down menu for {\bf Restoring} a saved parameter configuration:
+\begin{itemize}
+   \setlength\itemsep{-0.5em}
+   \item \verb!Restore 0!\hspace{2em} The parameter configuration settings that can be restored. Number zero is the most basic one. At no point in the interactive Data Select session other c.q., more, sources can be shown as were selected initially.
+\end{itemize}
+\item\verb!Save Config!; Save the present parameter configuration, including the track-seeds files. This can be restored using the restore button. The parameters are also stored in a \verb!.in! file in the \verb!\files! folder. There can be at most 10 saved parameter configurations.
+\item\verb!Zoom!; or use {\texttt Zoom in po \% and \_ or \- , ... \#  ?} {\textsc Zoom in po \% and \_ or \- , ... \#  ?} A zoom-in can be made on any of the four displayed panels. After clicking on \verb!Zoom! the color of the button changes to red, implying it is active. Position the cursor in a panel, left-click and drag to the other corner of the desired zoom window, an release the mouse button. The figures will be redrawn using the specified parameters, including finding the tracks, using the option specified with the {\bf Track Reconstruction option}.
+\item A pull down menu for the {\bf Sizing option}. The size of the source-markers are drawn proportional to:
+\begin{itemize}
+   \setlength\itemsep{-0.5em}
+   \item \verb!----            !\hspace{2em}  Default, all sizes are taken equal.
+   \item \verb!Intnsty:I20     !\hspace{2em}
+   \item \verb!Intnsty:log(I20)!\hspace{2em}
+   \item \verb!Chi^2           !\hspace{2em}
+   \item \verb!Ivol            !\hspace{2em}
+   \item \verb!1/Chi^2         !\hspace{2em}
+   \item \verb!1/Ivol          !\hspace{2em}
+\end{itemize}
+\item A pull down menu for the {\bf Coloring option}. The colors of the source-markers are taken from the usual color palette proportional to:
+\begin{itemize}
+   \setlength\itemsep{-0.5em}
+   \item \verb!time            !\hspace{2em}  Default.
+   \item \verb!Intnsty:I20     !\hspace{2em}
+   \item \verb!Intnsty:log(I20)!\hspace{2em}
+   \item \verb!Chi^2           !\hspace{2em}
+   \item \verb!Ivol            !\hspace{2em}
+   \item \verb!1/Chi^2         !\hspace{2em}
+   \item \verb!1/Ivol          !\hspace{2em}
+\end{itemize}
+\end{itemize}
+
+
+\begin{figure}[th]
+\includegraphics[ width=0.62\textwidth]{Figs/Track2-main}
+\hfill
+\includegraphics[ width=0.34\textwidth]{Figs/Track2-side}
+	\caption{Screens when selecting a particular track in interactive mode of DataSelect.}	 \figlab{DS-Track2} \end{figure}
+
+When the {\bf Display option} ``\verb!Track #!" or ``\verb!New Track!" is selected the main display changes to something like shown in \figref{DS-Track2}. Most notable is that a second window opens on the screen (as on the right side of \figref{DS-Track2}) displaying the scatter of the sources assigned to this particular track. The top panel shows velocity. The color of the plot corresponds to the color of the track in the main window. Above the plots are shown,the number of sources associated with this track, and the number per averaging time window, ``\verb!T_win!". The latter may help to determine if one  is over-fitting the track.
+
+The figure in the main window now shows more prominently the seeds that are used for constructing the track. The sources that are assigned to this track are shown as filled circles. The widget panel on the left in the main screen has also changed, the ``\verb!Zoom!" button is replaced by two others, ``\verb!Add Pnt!" and ``\verb!Del Pnt!",
+\begin{itemize}
+\setlength\itemsep{-0.5em}
+\item\verb!Add Pnt!; Activating this button changes its color to red. You can now select, with a {\bf left-mouse click}, in the four different figure panels the position where you want to have a new seed-point added to this particular track. Since you have to define the point in 4-D you have to give the location in multiple panels. The selected location will light-up. When the 4-D coordinates have been defined, the button turns in-active again. You may leave the mode early, not defining a point, with a {\bf right mouse-click}.
+\item\verb!Del Pnt!; After activating this button, a {\bf left-mouse click} assign the nearest seed for deletion, a {\bf right mouse-click} de-activates this mode.
+\end{itemize}
+The ``\verb!New track!" option allows you to define a new track in this way. Better to assign at least two seeds.
+
+After having redefined the seeds for a (or multiple) tracks it is still wait-and-see what happens when you Re-Plot. The track-finding routine can be quite obnoxious. The track-seeds are namely used only as a guide for assigning source to a particular track. The routine starts at the latest time and scans all sources to find the track that is closest and within a (3-D) distance of ``\verb!TrDst!". If there is none, a new track will be added to the search at this location. From the sources allocated to tracks (that have more than ``\verb!TrNrMin!") a running mean is constructed, using ``\verb!T_win!" as the width of the Gaussian averaging window in time. This mean track will be displayed in the plots, and its binning in sections of ``\verb!TimeWin!" as seeds for the next round thus potentially undoing all your arduous work of adding and deleting seeds. This short description may help you understand why, and thus second-guessing the track-finding algorithm. What may help sometimes to loosen, or tighten, the distance criterion.
+
+
+\subsection{Output and figures} \seclab{DS-output}
 
 
 \begin{figure}[th]

@@ -321,9 +321,12 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
 !   use ThisSource, only : ExclStatNr
    ! use AntFunCconst, only : Freq_min, Freq_max,Ji_p0,Ji_t0,Ji_p1,Ji_t1 , Gain  !J_0p,J_0t,J_1p,J_1t,
    use GLEplots, only : GLEplotControl
-   use Interferom_Pars, only :IntfNuDim, dnu, inu1, inu2
+   use Interferom_Pars, only :IntfNuDim, dnu, inu1, inu2, MakeCurtainPlot
    use FFT, only : RFTransform_CF, RFTransform_CF2CT
    use StationMnemonics, only : Statn_ID2Mnem !, Station_ID2Mnem
+   Use Interferom_Pars, only : Power3, Power5, Chi2Mean
+   Use Interferom_Pars, only : SetBeamingWeight
+
    Implicit none
    Integer, intent(in) :: Nr_IntFer, i_sample,i_chunk, ExclStat(1:30)
    Real(dp), intent(in) :: VoxLoc(1:3)
@@ -336,57 +339,53 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
    Real(dp) :: Power_p(1:Nr_IntFer), Power_t(1:Nr_IntFer)
    complex(dp), parameter :: ipi=ci*pi
    integer :: i_ant, j_IntFer, i, j, i_freq, i_nu, m, n, i_s, n_s, N_chi
-   Real(dp) :: Vec_p(1:3), Vec_t(1:3), Ras(1:3),  p_PB(1:3), t_PB(1:3)
-   Real(dp) :: NEh2PB(1:3,1:3) ! NEh to Polarization Basis; NEh2VHR(NEh,VHR); formerly known as VHRBasis(1:3,1:3)
+   Real(dp) :: Vec_p(1:3), Vec_t(1:3), Ras(1:3),  p_CR(1:3), t_CR(1:3)
+   Real(dp) :: NEh2CR(1:3,1:3) ! NEh to Core-Radial Basis; NEh2VHR(NEh,VHR)
    Real(dp) :: HorDist, Thet_r ,Phi_r, dfreq, D, W, W_p, W_t, nu
    Real(dp) :: thet_d, Phi_d  ! AntSourceD(1:Nr_IntFer),
    Complex(dp) :: Sp, St
-   Complex(dp) :: FTime_PB(1:2*IntfNuDim,1:3), Fnu_PB(0:IntfNuDim,1:3)
+   Complex(dp) :: FTime_CR(1:2*IntfNuDim,1:3), Fnu_CR(0:IntfNuDim,1:3)
    Complex(dp) :: Phase_0, dPhase_0, Phase_1, dPhase_1, nu_p(0:IntfNuDim), nu_t(0:IntfNuDim)
-   Real(dp) :: RDist, dt_AntPix_0, dt_AntPix_1, sw, sw1
-   Real(dp) :: AMat(1:3,1:3), Ai(1:3,1:3)
+   Real(dp) :: RDist, dt_AntPix_0, dt_AntPix_1, sw, sw1, swD, swD1
+   Real(dp) :: AMat(1:3,1:3), Ai(1:3,1:3), Cur2E(1:3,1:3)
    Complex :: Stk(3,3), AiF(1:3)
    Real(dp) :: Esq_ak, FdotI
    Real(dp) :: St8
    logical :: TestCh2
-   Real(dp) :: D_a(1:Nr_IntFer), Ph_a(1:Nr_IntFer)   ! just for printing & plotting
+   !Real(dp) :: D_a(1:Nr_IntFer), Ph_a(1:Nr_IntFer)   ! just for printing & plotting
    !Real(dp) :: TestW_p(1:Nr_IntFer), TestW_t(1:Nr_IntFer)   ! just for printing & plotting
-   Real(dp) :: wap_PB(1:3,1:Nr_IntFer), wat_PB(1:3,1:Nr_IntFer)  ! weighted p and t directions in polarization basis (_PB)
+   Real(dp) :: wap_CR(1:3,1:Nr_IntFer), wat_CR(1:3,1:Nr_IntFer)  ! weighted p and t directions in polarization basis (_CR)
    Complex(dp) :: wEnu_p(0:IntfNuDim), wEnu_t(0:IntfNuDim)
    Complex(dp) :: wETime_p(1:2*IntfNuDim), wETime_t(1:2*IntfNuDim),Mod_p,Mod_t
    Complex(dp) :: wEtime_ap(-N_smth:N_smth,1:Nr_IntFer), wEtime_at(-N_smth:N_smth,1:Nr_IntFer) ! weighted E fields, time dependent
+   Complex(dp) :: wEtime_Mp(-N_smth:N_smth,1:Nr_IntFer), wEtime_Mt(-N_smth:N_smth,1:Nr_IntFer) ! weighted E fields, time dependent, model
    Real(dp) :: dChi_ap(1:Nr_IntFer), dChi_at(1:Nr_IntFer)
    Real(dp) :: AveAmp_ap(1:Nr_IntFer), AveAmp_at(1:Nr_IntFer)
    !Complex(dp) :: SumDiff, SumSq, Del_p, Del_t
    Real(dp) :: SumDiff, SumSq, Del_p, Del_t
    character(len=8) :: txt
-   character(len=20) :: FMT
    CHARACTER(LEN=60) :: GLE_file
+
+!   Real(dp) :: QPulse_s(1:Nr_UniqueStat,1:2)
+!   Real(dp) :: AvMS_s(1:Nr_UniqueStat,1:2), ApS ! average antennas per station
+!   Integer :: Nr_s(1:Nr_UniqueStat)
+
+
    !
    TestCh2=.false.
-   If(Outpt.ge.2) TestCh2=.true.
-   !write(2,*) 'EI_PolGridDel:Outpt', Outpt
+   If(Outpt.ge.2) Then
+      TestCh2=.true.
+   EndIf
+   !write(2,*) '!EI_PolGridDel:Outpt', Outpt, TestCh2
    ! Basis for Stokes parameters
-!   D=SUM(PixLoc(:)*PixLoc(:))  ; HVRBasis(:,3)=PixLoc(:)/sqrt(D)  ! radial, out
-!   HVRBasis(1,1)=-PixLoc(2)  ; HVRBasis(2,1)=PixLoc(1) ; HVRBasis(3,1)=0.  ! horizontal
-!   HorDist=HVRBasis(1,1)*HVRBasis(1,1)+ HVRBasis(2,1)*HVRBasis(2,1)  ;  HVRBasis(:,1)=HVRBasis(:,1)/sqrt(HorDist)
-!   HVRBasis(1,2)=HVRBasis(2,3)*HVRBasis(3,1)- HVRBasis(3,3)*HVRBasis(2,1) ! vertical
-!   HVRBasis(2,2)=HVRBasis(3,3)*HVRBasis(1,1)- HVRBasis(1,3)*HVRBasis(3,1)
-!   HVRBasis(3,2)=HVRBasis(1,3)*HVRBasis(2,1)- HVRBasis(2,3)*HVRBasis(1,1)
-!   NEh2VHR: VHRBasis(NEh,VHR)
-   D=SUM(VoxLoc(:)*VoxLoc(:))  ; NEh2PB(:,3)=VoxLoc(:)/sqrt(D)  ! radial, out (North,E=0,h)=> VHR(3)~(N,0,h)
-   NEh2PB(1,2)=-VoxLoc(2)  ; NEh2PB(2,2)=VoxLoc(1) ; NEh2PB(3,2)=0.  ! horizontal  VHR(2)~(0,N,0) to the right
-   HorDist=NEh2PB(1,2)*NEh2PB(1,2)+ NEh2PB(2,2)*NEh2PB(2,2)  ;  NEh2PB(:,2)=NEh2PB(:,2)/sqrt(HorDist)
-   NEh2PB(1,1)=NEh2PB(2,3)*NEh2PB(3,2)- NEh2PB(3,3)*NEh2PB(2,2) ! vertical tilted toward
-   NEh2PB(2,1)=NEh2PB(3,3)*NEh2PB(1,2)- NEh2PB(1,3)*NEh2PB(3,2)  ! VHR(1)~(-h,0,N)
-   NEh2PB(3,1)=NEh2PB(1,3)*NEh2PB(2,2)- NEh2PB(2,3)*NEh2PB(1,2)
+   Call CoreRadCoordinates(VoxLoc,NEh2CR)
    !
    wEnu_p(:)=0.
    wEnu_t(:)=0.
-   !i_s=IntfLead  +  1+i_slice*N_smth  ! approximately correct, upto rounding errors for dt
    i_s=i_sample
-   Fnu_PB(:,:)=0.
+   Fnu_CR(:,:)=0.
    AMat(:,:)=0.
+   Cur2E(:,:)=0.
    SumSq=0.
    SumDiff=0.
    Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
@@ -400,62 +399,38 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
       Phase_0 =exp(-ipi*dt_AntPix_0 *inu1/IntfNuDim)
       Phase_1 =exp(-ipi*dt_AntPix_1 *inu1/IntfNuDim)
       !
-      Ras(1)=(VoxLoc(1)-Ant_pos(1,i_ant,i_chunk))/1000.  ! \vec{R}_{antenna to source}
-      Ras(2)=(VoxLoc(2)-Ant_pos(2,i_ant,i_chunk))/1000.
-      Ras(3)=(VoxLoc(3)-Ant_pos(3,i_ant,i_chunk))/1000.
-      HorDist= Ras(1)*Ras(1) + Ras(2)*Ras(2)  ! =HYPOT(X,Y)
-      D=sqrt(HorDist + Ras(3)*Ras(3))
-      !AntSourceD =D
-      HorDist=sqrt( HorDist ) ! =HYPOT(X,Y)
-      Thet_r=atan(HorDist,Ras(3))  ! Zenith angle
-      Phi_r=atan2( Ras(2) , Ras(1) )  ! \phi=0 = north
-      Thet_d =Thet_r*180/pi
-      Phi_d =Phi_r*180/pi
-      D_a(j_IntFer)=D      ! Just for plotting
-      Ph_a(j_IntFer)=Phi_d
-      !
-      !  Station weighting
-      sw= sqrt( (140./(HorDist*HorDist/(Ras(3)*Ras(3))+1.))) ! changed Febr 2022 to make it more similar to 1/noise power
-      If(j_IntFer.eq.1) sw1=sw
-      If(sw.gt.sw1 ) Then  ! The factor between E-field and signal is approx square of this
-         sw=sw1 ! changed Febr 2022 to make it more similar to 1/noise power
-      EndIf  ! this gives a much smoother and narrower interference max
+      Call SetBeamingWeight(j_IntFer,i_chunk, VoxLoc, sw, swD, Thet_d, Phi_d, Vec_p, Vec_t, Cur2E)
       !
       If(ANY(ExclStat(:)==Ant_Stations(i_ant,i_chunk))) then
-         D_a(j_IntFer)=0.      ! Just for plotting
-         Ph_a(j_IntFer)=0.
          Do i=1,3  ! convert t&p orientations from (NEh) to polar base
-            wap_PB(i,j_IntFer)=0.
-            wat_PB(i,j_IntFer)=0.
+            wap_CR(i,j_IntFer)=0.
+            wat_CR(i,j_IntFer)=0.
          Enddo
          Do j=-N_smth,N_smth
             wEtime_ap(j,j_IntFer)=0.
             wEtime_at(j,j_IntFer)=0.
          Enddo
-         !write(2,*) 'ExclStat:',Ant_Stations(i_ant,i_chunk),j_IntFer
+         write(2,*) '!!ExclStat:',Ant_Stations(i_ant,i_chunk),j_IntFer
          cycle
       EndIf
       !
-      Vec_p(1)=sin(Phi_r)              ; Vec_p(2)=-cos(Phi_r)        ; Vec_p(3)=0.
-      Vec_t(1)=-cos(Thet_r)*Vec_p(2)  ; Vec_t(2)=cos(Thet_r)*Vec_p(1) ; Vec_t(3)=-sin(Thet_r)
-      !
-      !First index in NEh2PB is the old (NEh) basis, second the new (alpha_i) one
-      Do i=1,3  ! convert t&p orientations from (NEh) to polar base
-         wap_PB(i,j_IntFer)=SUM( NEh2PB(:,i)*Vec_p(:) )*sw/D
-         wat_PB(i,j_IntFer)=SUM( NEh2PB(:,i)*Vec_t(:) )*sw/D
+      !First index in NEh2CR is the old (NEh) basis, second the Core-Radial (N.B. Not the new (alpha_i) one)
+      Do i=1,3  ! convert t&p orientations from (NEh) to Core-Radial
+         wap_CR(i,j_IntFer)=SUM( NEh2CR(:,i)*Vec_p(:) )*sw     ! sw=swD/D
+         wat_CR(i,j_IntFer)=SUM( NEh2CR(:,i)*Vec_t(:) )*sw
       Enddo
       !
       Do i_nu=inu1,inu2   ! Increment frequency spectrum with the spectrum from this antenna
-         wEnu_p(i_nu) = (Cnu_p0(i_nu,j_IntFer) *phase_0 + Cnu_p1(i_nu,j_IntFer)*phase_1) * sw
-         wEnu_t(i_nu) = (Cnu_t0(i_nu,j_IntFer) *phase_0 + Cnu_t1(i_nu,j_IntFer)*phase_1) * sw  ! contains gain
-         Fnu_PB(i_nu,:)=Fnu_PB(i_nu,:) + ( wap_PB(:,j_IntFer)* wEnu_p(i_nu) + wat_PB(:,j_IntFer)* wEnu_t(i_nu) )
+         wEnu_p(i_nu) = (Cnu_p0(i_nu,j_IntFer) *phase_0 + Cnu_p1(i_nu,j_IntFer)*phase_1) * swD
+         wEnu_t(i_nu) = (Cnu_t0(i_nu,j_IntFer) *phase_0 + Cnu_t1(i_nu,j_IntFer)*phase_1) * swD  ! contains gain
+         Fnu_CR(i_nu,:)=Fnu_CR(i_nu,:) + ( wap_CR(:,j_IntFer)* wEnu_p(i_nu) + wat_CR(:,j_IntFer)* wEnu_t(i_nu) )
          phase_0 =phase_0 *dphase_0
          phase_1 =phase_1 *dphase_1
       Enddo
       !
       Do i=1,3
          Do j=1,3  ! a single factor "distance" since the other is already included in W (as in W_p & W_t)
-            AMat(i,j)=AMat(i,j)+ wap_PB(i,j_IntFer)*wap_PB(j,j_IntFer) + wat_PB(i,j_IntFer)*wat_PB(j,j_IntFer)
+            AMat(i,j)=AMat(i,j)+ wap_CR(i,j_IntFer)*wap_CR(j,j_IntFer) + wat_CR(i,j_IntFer)*wat_CR(j,j_IntFer)
          Enddo
       Enddo
       !
@@ -468,34 +443,36 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
       !
    Enddo     ! j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
    !
+ !  write(2,*) '!Cur2E:', Cur2E   ! In NEh basis
+ !  write(2,*) '!AMAT :', AMAT    ! In Core-Radial cartesian basis
+ !  Do i=1,3
+ !  Do j=1,3
+ !     Ai(i,j)=SUM( NEh2CR(:,i)*Cur2E(:,j) )
+ !     EndDo
+ !  EndDo
+ !  Do i=1,3
+ !  Do j=1,3
+ !     Cur2E(i,j)=SUM( NEh2CR(:,j)*Ai(i,:) )
+ !     EndDo
+ !  EndDo
+ !  write(2,*) '!Cur2E:', Cur2E   ! Transformed to Core-Radial basis now
+ !    !verified that the two way of calculating give identical results.
+   !
    Call matinv3(AMat, Ai)
    Do m=1,3  ! convert to time
-      Call RFTransform_CF2CT(Fnu_PB(0,m),FTime_PB(1,m) )  ! in PolarBase, summed over all antennas
+      Call RFTransform_CF2CT(Fnu_CR(0,m),FTime_CR(1,m) )  ! in PolarBase, summed over all antennas
    Enddo
    !
    Stk(:,:)=0.
    FdotI=0.
    SumSq=0.
    If(TestCh2) then
-      !
-      Do i=1,8
-         If( Label(i:i).eq.' ') then
-            txt(i:i)='-'
-         Else
-            txt(i:i)=Label(i:i)
-         EndIf
-      EndDo
-      !
-      write(FMT,"(A,I4,A)") '(I4,',Nr_IntFer,'G13.3)'
-      OPEN(UNIT=31,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'PhiDat_'//TRIM(txt)//'.dat') ! for curtain plots
-      OPEN(UNIT=32,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'ThDat_'//TRIM(txt)//'.dat')
-      OPEN(UNIT=33,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'PhiMod_'//TRIM(txt)//'.dat')
-      OPEN(UNIT=34,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'ThMod_'//TRIM(txt)//'.dat')
+      !  needed for making refined chi^2 analysis
       Power_p(:)=0.
       Power_t(:)=0.
       AveAmp_ap(:)=0.
       AveAmp_at(:)=0.
-      !write(2,*) 'N_fit, N_smth', N_fit, N_smth
+      !write(2,*) '!EI_PolGridDel:N_fit, N_smth', N_fit, N_smth
    EndIf    ! If(TestCh2)
    !
    If(N_fit.gt.0) then
@@ -503,19 +480,23 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
       DelChi(-N_s:N_s,1:2*Nr_IntFer) = 0.
    Else
       N_s=N_smth
+      Do j=-N_s,-1 ! fold time-dependence with smoothing function
+         If(smooth(j).gt. 0.) exit
+      EndDo
+      N_s=-j
    EndIf
    !
    dChi_ap(:)=0.  ;     dChi_at(:)=0.  ; N_chi=0
    Do j=-N_s,N_s ! fold time-dependence with smoothing function
       Do m=1,3  ! convert to time
-         AiF(m)=SUM( Ai(m,:)*FTime_PB(i_s+j,:) )
+         AiF(m)=SUM( Ai(m,:)*FTime_CR(i_s+j,:) )
          TIntens_pol(m,j)=Abs(AiF(m))**2  !  Intensity trace for different pol directions as seen at the core, For use in "ATRID_Option"
       Enddo
       If(smooth(j).le. 0.) cycle
       N_chi=N_chi+1
-      !write(2,*) 'FTime_PB(i_s+j,:)',i_s,j,FTime_PB(i_s+j,:), Ai(1,1),'aif:', aif(:)
+      !write(2,*) 'FTime_CR(i_s+j,:)',i_s,j,FTime_CR(i_s+j,:), Ai(1,1),'aif:', aif(:)
       !flush(unit=2)
-      FdotI=FdotI + smooth(j)*Real( SUM( FTime_PB(i_s+j,:)*Conjg(AiF) ) )  ! Imag is zero
+      FdotI=FdotI + smooth(j)*Real( SUM( FTime_CR(i_s+j,:)*Conjg(AiF) ) )  ! Imag is zero
       Do m=1,3
          Do n=1,3
             Stk(m,n)= Stk(m,n) + smooth(j)*AiF(m)*Conjg(AiF(n))
@@ -523,11 +504,11 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
       Enddo
       W=smooth(j)*N_smth  ! to compensate the averaging in the smoothing fie and to get the value per degr-of-freedm
       Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
-      !   Del_p = ABS( wEtime_ap(j,j_IntFer) -SUM( wap_PB(:,j_IntFer)*AiF(:) ) ) ! true difference (measured-calculated)for this antenna
-      !   Del_t = ABS( wEtime_at(j,j_IntFer) -SUM( wat_PB(:,j_IntFer)*AiF(:) ) )
+      !   Del_p = ABS( wEtime_ap(j,j_IntFer) -SUM( wap_CR(:,j_IntFer)*AiF(:) ) ) ! true difference (measured-calculated)for this antenna
+      !   Del_t = ABS( wEtime_at(j,j_IntFer) -SUM( wat_CR(:,j_IntFer)*AiF(:) ) )
       ! NB should absolute difference be fitted or the real part?
-         Mod_p=SUM( wap_PB(:,j_IntFer)*AiF(:) ) ! weighted model E-field !Check with simulation
-         Mod_t=SUM( wat_PB(:,j_IntFer)*AiF(:) )
+         Mod_p=SUM( wap_CR(:,j_IntFer)*AiF(:) ) ! weighted model E-field !Check with simulation
+         Mod_t=SUM( wat_CR(:,j_IntFer)*AiF(:) )
          Del_p = Real( wEtime_ap(j,j_IntFer) - Mod_p ) ! true difference (measured-calculated)for this antenna
          Del_t = Real( wEtime_at(j,j_IntFer) - Mod_t )
          W_p=Mod_p*conjg(Mod_p) + wEtime_ap(j,j_IntFer)*conjg(wEtime_ap(j,j_IntFer))
@@ -545,63 +526,66 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
          dChi_ap(j_IntFer)=dChi_ap(j_IntFer) + W_p* Del_p**2 ! wEtime_ap(j,j_IntFer) * Conjg( Del_p  ) ! Imag is zero ??
          dChi_at(j_IntFer)=dChi_at(j_IntFer) + W_t* Del_t**2 ! wEtime_at(j,j_IntFer) * Conjg( Del_t  ) ! Imag is zero ??
          ! SumDiff=SumDiff+ sqrt(W)*(Del_p + Del_t)
-         If(N_fit.le.0) cycle
-         DelChi(j,2*j_IntFer-1)=sqrt(W_p)*Del_p  ! Quantity used in NL2SOL to find optimum
-         DelChi(j,2*j_IntFer)  =sqrt(W_t)*Del_t  ! Quantity used in NL2SOL to find optimum
+         If(N_fit.gt.0) Then
+            DelChi(j,2*j_IntFer-1)=sqrt(W_p)*Del_p  ! Quantity used in NL2SOL to find optimum
+            DelChi(j,2*j_IntFer)  =sqrt(W_t)*Del_t  ! Quantity used in NL2SOL to find optimum
+         EndIf
          If(TestCh2) then
             Power_p(j_IntFer)=Power_p(j_IntFer) + W_p*ABS(wEtime_ap(j,j_IntFer))**2
             Power_t(j_IntFer)=Power_t(j_IntFer) + W_t*ABS(wEtime_at(j,j_IntFer))**2
             AveAmp_ap(j_IntFer)=AveAmp_ap(j_IntFer) + W_p*ABS(Mod_p)**2 ! sqrt(W)*ABS(wEtime_ap(j,j_IntFer))
             AveAmp_at(j_IntFer)=AveAmp_at(j_IntFer) + W_t*ABS(Mod_t)**2 ! sqrt(W)*ABS(wEtime_at(j,j_IntFer))
+            wEtime_Mp(j,j_IntFer)=SUM( wap_CR(:,j_IntFer)*AiF(:) )
+            wEtime_Mt(j,j_IntFer)=SUM( wat_CR(:,j_IntFer)*AiF(:) )
+            !write(2,*) '!EI_PolGridDel, power', j_IntFer, Power_p(j_IntFer), W_p, wEtime_ap(j,j_IntFer)
          EndIf
       Enddo ! j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
       !write(2,*) 'j',j,smooth(j), Del_p, Del_t,AiF(1), FdotI
       !write(2,*) 'EI_PolGridDel: Outpt', Outpt,  TestCh2
       !flush(unit=2)
-      If(TestCh2) then
-         !write(2,*) j, smooth(j), Stk(1,1), AiF(:)
-         If(smooth(j).gt. 0.) Then
-            D=sqrt(sum(abs(AiF(:))**2))
-            sw=sqrt(abs(AiF(1))**2)
-            !write(2,"(A,I4,F12.2,3x,6F7.2,F12.1)") 'j,AiF(:):',j,sum(abs(AiF(1:2))**2), &
-            !   AiF(1)/D, AiF(2:3)*conjg(AiF(1))/(sw*D), sum(abs(AiF(:))**2)
-         EndIf
-         write(31,FMT)  j, REAL( wEtime_ap(j,1:Nr_IntFer) )  ! Data
-         write(32,FMT)  j, REAL( wEtime_at(j,1:Nr_IntFer) )
-         write(33,FMT)  j,( REAL( SUM( wap_PB(:,j_IntFer)*AiF(:) ) ), j_IntFer=1,Nr_IntFer)  ! model
-         write(34,FMT)  j,( REAL( SUM( wat_PB(:,j_IntFer)*AiF(:) ) ), j_IntFer=1,Nr_IntFer)
-      EndIf
    Enddo  ! j=-N_s,N_s ! fold time-dependence with smoothing function
    dChi_ap(1:Nr_IntFer)=dChi_ap(1:Nr_IntFer)/N_chi  ! (2*N_s+1.)
    dChi_at(1:Nr_IntFer)=dChi_at(1:Nr_IntFer)/N_chi  ! (2*N_s+1.)
    SumSq=SUM(dChi_ap(1:Nr_IntFer)) +SUM(dChi_at(1:Nr_IntFer)) ! smooth(j)* (Del_p**2 + Del_t**2) ! True contribution to chi^2 from this antenna
    Chi2pDF=SumSq/(2.*Nr_IntFer)
-   If(TestCh2) then
-      !Power_p(:)=Power_p(:)/(2*N_s+1.)
-      !Power_t(:)=Power_t(:)/(2*N_s+1.)
-      !AveAmp_ap(:)=AveAmp_ap(:)/(2*N_s+1.)
-      !AveAmp_at(:)=AveAmp_at(:)/(2*N_s+1.)
-      !write(2,"(10A)")  'j_Int, i_ant, Ant_IDs', &
-      !   'Statn_ID, Weight^2', ';',&
-      !   'dChi_ap, sqrt(Power_p), sqrt(mod)',';',&
-      !   ' dChi_at, sqrt(Power_t), sqrt(mod),'
-      !Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
-      !   i_ant=IntFer_ant(j_IntFer,i_chunk)
-      !   write(2,"(I4,I5,I6,A, F7.2,A,3F9.3,A,3F9.3)")  j_IntFer, i_ant, Ant_IDs(I_ant,i_chunk), &
-      !      Statn_ID2Mnem(Ant_Stations(I_ant,i_chunk)), SUM(wap_PB(:,j_IntFer)*wap_PB(:,j_IntFer))*1.e3, ';',&
-      !       dChi_ap(j_IntFer), sqrt(Power_p(j_IntFer)), sqrt(AveAmp_ap(j_IntFer)),';',&
-      !       dChi_at(j_IntFer), sqrt(Power_t(j_IntFer)), sqrt(AveAmp_at(j_IntFer))
-      !Enddo
-      !Close(UNIT=30)
-      Close(UNIT=31)
-      Close(UNIT=32)
-      Close(UNIT=33)
-      Close(UNIT=34)
-      Write(GLE_file,"('CuP-',A,A)") TRIM(OutFileLabel),trim(txt)
-      Call GLEscript_EFieldCurtain(30, GLE_file, N_s, i_chunk, trim(DataFolder)//TRIM(OutFileLabel), TRIM(txt), &
-               dChi_ap, dChi_at, Power_p, Power_t, Chi2pDF, VoxLoc(:))
-      !Write(2,"(16x,A,5x,A,5x,A,6x,A,2x,A,4x,A)") 'D', 'Power','weight','delta_chi^2'!,'Power','d_chi/sqrt(P)'
-      write(2,*) 'Make CurtainPlot ',TRIM(OutFileLabel),trim(txt)
+!
+!   write(2,*) '!TestCh2:',TestCh2
+   If(TestCh2) then ! do refined chi^2 analysis
+      !write(2,*) '!wEtime_Mp;N_s', N_s, Nr_IntFer, wEtime_Mp(-N_s:N_s,10)
+      Call RefinedChi2Analysis(Power_p, Power_t, wEtime_ap, wEtime_at, wEtime_Mp, wEtime_Mt, &
+         N_s, Nr_IntFer, i_chunk)
+      If(MakeCurtainPlot) Then  ! needed for making curtain plot
+         !Power_p(:)=Power_p(:)/(2*N_s+1.)
+         !Power_t(:)=Power_t(:)/(2*N_s+1.)
+         !AveAmp_ap(:)=AveAmp_ap(:)/(2*N_s+1.)
+         !AveAmp_at(:)=AveAmp_at(:)/(2*N_s+1.)
+         !write(2,"(10A)")  'j_Int, i_ant, Ant_IDs', &
+         !   'Statn_ID, Weight^2', ';',&
+         !   'dChi_ap, sqrt(Power_p), sqrt(mod)',';',&
+         !   ' dChi_at, sqrt(Power_t), sqrt(mod),'
+         !Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
+         !   i_ant=IntFer_ant(j_IntFer,i_chunk)
+         !   write(2,"(I4,I5,I6,A, F7.2,A,3F9.3,A,3F9.3)")  j_IntFer, i_ant, Ant_IDs(I_ant,i_chunk), &
+         !      Statn_ID2Mnem(Ant_Stations(I_ant,i_chunk)), SUM(wap_CR(:,j_IntFer)*wap_CR(:,j_IntFer))*1.e3, ';',&
+         !       dChi_ap(j_IntFer), sqrt(Power_p(j_IntFer)), sqrt(AveAmp_ap(j_IntFer)),';',&
+         !       dChi_at(j_IntFer), sqrt(Power_t(j_IntFer)), sqrt(AveAmp_at(j_IntFer))
+         !Enddo
+         !Close(UNIT=30)
+         !
+         Do i=1,8
+            If( Label(i:i).eq.' ') then
+               txt(i:i)='-'
+            Else
+               txt(i:i)=Label(i:i)
+            EndIf
+         EndDo
+         !
+         Write(GLE_file,"('CuP-',A,A)") TRIM(OutFileLabel),trim(txt)
+         Call GLEscript_EFieldCurtain(30, GLE_file, N_s, Nr_IntFer, i_chunk, trim(DataFolder)//TRIM(OutFileLabel), TRIM(txt), &
+                  wEtime_ap, wEtime_at, wEtime_Mp, wEtime_Mt,dChi_ap, dChi_at, Power_p, Power_t, Chi2pDF, VoxLoc(:))
+         !Write(2,"(16x,A,5x,A,5x,A,6x,A,2x,A,4x,A)") 'D', 'Power','weight','delta_chi^2'!,'Power','d_chi/sqrt(P)'
+         write(2,*) 'Make CurtainPlot ',TRIM(OutFileLabel),trim(txt)
+      EndIf
    EndIf
    !
    !Chi2pDF=(Esq_ak-FdotI)/(2.*Nr_IntFer)    !  Reasonable approximation to chi^2
@@ -622,9 +606,9 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
    P_circ= (3./4.)*(StV**2+StV1**2+StV2**2)/(StI**2)
    !
    ! testing linear polarisation
-   !write(2,*) 'EI_PolGridDel:PolTestCath(NEh2PB, Stk)', StI, STI12
-   !Call PolTestCath(NEh2PB, Stk)   ! moved to later, 18 Aug 2024
-   !Call PolTestCath(NEh2PB, Stk, VoxLoc)
+   !write(2,*) 'EI_PolGridDel:PolTestCath(NEh2CR, Stk)', StI, STI12
+   !Call PolTestCath(NEh2CR, Stk)   ! moved to later, 18 Aug 2024
+   !Call PolTestCath(NEh2CR, Stk, VoxLoc)
    !
    Do m=1,3
       Do n=1,3
@@ -647,8 +631,8 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
    If(Outpt.ge.1) Then
       !
       ! testing linear polarisation
-      !write(2,*) 'EI_PolGridDel:PolTestCath(NEh2PB, Stk)', StI, STI12
-      Call PolTestCath(NEh2PB, Stk)
+      !write(2,*) 'EI_PolGridDel:PolTestCath(NEh2CR, Stk)', StI, STI12
+      Call PolTestCath(NEh2CR, Stk)
       !W=ATAN2(StU,StQ)/2.*180./pi
       !If(W.lt.-90.) W=W+180.
       j_IntFer=Nr_IntFer-12
@@ -658,43 +642,17 @@ Subroutine EI_PolGridDel(Nr_IntFer, FitDelay, i_sample, i_chunk , VoxLoc, AntPea
       !write(2,*) 't, DelChi(j,2*j_IntFer):', dChi_at(J_IntFer), DelChi(-N_fit:N_fit,2*j_IntFer)
       write(2,"(A,2(A,G12.4),10(A,F7.2))") Label,': I123=',StI,', I12=',StI12, ', I3/I=',StI3/StI,', chi^2=',Chi2pDF &
             ,', P_unpol=',P_un*100, '%, P_lin=',P_lin*100, '%, P_circ=',P_circ*100, '%'  ! , dStI3/StI,',', dStI/StI
-      If(TestCh2 .and. Outpt.lt.1) then  !  i.e. always skip this part
-         SumSq=SumSq/(2.*Nr_IntFer)
-         !txt(1:2)=Label(7:8) !  write(txt,"(I2.2)") i_sample
-         OPEN(UNIT=30,STATUS='unknown',ACTION='WRITE', &
-               FILE=trim(DataFolder)//TRIM(OutFileLabel)//'IntfSpecChi2_'//TRIM(txt)//'.dat')
-         !write(2,*) 'Chi^2 plot info written to file: "', &
-         !   trim(DataFolder)//TRIM(OutFileLabel)//'IntfSpecChi2_'//TRIM(txt)//'.dat','"'
-         !Flush(unit=2)
-         write(30,"(2I4,F9.2,2G12.3,I7,' 0')") i_sample, Nr_IntFer, SumSq, StI12, StI, i_s
-         Write(30,"(A,9x,A,13x,';   ', 9(A,'/I [%]   ;   '),A )") &
-            '! nr, i_ant, Ant#, St#;  D[km] , phi[deg], d_chi_ph, d_chi_th','StI','StI12'
-         Do j_IntFer=1,Nr_IntFer   ! Loop over selected antennas
-            i_ant=IntFer_ant(j_IntFer,i_chunk)
-            write(30,"(I4,I5,I6,I6,F9.3,F8.1,5G12.3)")  j_IntFer, i_ant, &
-               Ant_IDs(I_ant,i_chunk), Ant_Stations(I_ant,i_chunk), D_a(j_IntFer), Ph_a(j_IntFer), &
-               dChi_ap(j_IntFer), dChi_at(j_IntFer)
-         Enddo
-         Close(Unit=30)
-         !Call GLEplotControl(PlotType='EI_delta-chisq', PlotName='EI_delchisq_'//TRIM(txt)//TRIM(OutFileLabel), &
-         !      PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel)//' "'//TRIM(txt)//'"' ) ! does NOT work in windows
-         !Call GLEplotControl(SpecialCmnd='rm '//TRIM(DataFolder)//TRIM(OutFileLabel)//'DelChi2_'//TRIM(txt)//'.dat') !  Command to delete files
-         !Plot of chi^2 value per antenna-pair:
-         Call GLEplotControl(PlotType='EI_chisq', PlotName='EI_chisq_'//TRIM(txt)//TRIM(OutFileLabel), &
-               PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel)//' "'//TRIM(txt)//'"' ) ! does NOT work in windows
-         Call GLEplotControl(SpecialCmnd='rm '//TRIM(DataFolder)//TRIM(OutFileLabel)//'IntfSpecChi2_'//TRIM(txt)//'.dat') !  Command to delete files
-      EndIf
    EndIf
    !
    Return
 End Subroutine EI_PolGridDel
 !-----------------------------------------------
-Subroutine PolTestCath(NEh2PB, Stk)
+Subroutine PolTestCath(NEh2CR, Stk)
    ! testing linear polarisation in cartesian coordinates.
    use constants, only : dp
    Use Interferom_Pars, only : PolZen, PolAzi, PolMag, PoldOm, Stk_NEh
    Implicit none
-   Real(dp), intent(in) :: NEh2PB(1:3,1:3)
+   Real(dp), intent(in) :: NEh2CR(1:3,1:3)
    Complex, intent(in) :: Stk(3,3)
    Integer :: i
    logical :: prin=.true.
@@ -708,7 +666,7 @@ Subroutine PolTestCath(NEh2PB, Stk)
    !If(prin) Call PolPCACath(Bmat, PolZen, PolAzi, PolMag, PoldOm, prin)
    !
    !  Transform Polarization tensor form PB (polarisation base=core radial) to Cartesian (N,E,h) frame
-   Call rRotcTensor(Stk_NEh, NEh2PB, Stk)
+   Call rRotcTensor(Stk_NEh, NEh2CR, Stk)
    !
    If(prin) Write(2,*) 'Polarization angle analysis in (1=North, 2=East, 3=height)'
    Call PolPCACath(Stk_NEh, PolZen, PolAzi, PolMag, PoldOm, prin)
@@ -858,13 +816,13 @@ Subroutine Carth2Angle(N,E,h,Theta, Phi, dOmg)
 End Subroutine Carth2Angle
 ! ----------------------------------
 ! ----------------------------------
-Subroutine RRotCTensor(Stk_NEh, NEh2PB, Stk_PB)
-   ! Stk_NEh=NEh2PB^T Stk_PB NEh2PB
-   !First index in NEh2PB is the old (NEh) basis, second the new PB one
+Subroutine RRotCTensor(Stk_NEh, NEh2CR, Stk_CR)
+   ! Stk_NEh=NEh2CR^T Stk_CR NEh2CR
+   !First index in NEh2CR is the old (NEh) basis, second the new PB one
    use constants, only : dp
    Implicit none
-   Complex, intent(in) :: Stk_PB(3,3)
-   Real(dp), intent(in) :: NEh2PB(3,3)
+   Complex, intent(in) :: Stk_CR(3,3)
+   Real(dp), intent(in) :: NEh2CR(3,3)
    Complex, intent(out) :: Stk_NEh(3,3)
    Complex :: C
    Integer :: i,j,k !,m
@@ -872,7 +830,7 @@ Subroutine RRotCTensor(Stk_NEh, NEh2PB, Stk_PB)
    Do i=1,3
       Do j=1,3
          Do k=1,3
-            Stk_NEh(i,j)=Stk_NEh(i,j)+ Sum(NEh2PB(i,:)*Stk_PB(:,k))*NEh2PB(j,k)
+            Stk_NEh(i,j)=Stk_NEh(i,j)+ Sum(NEh2CR(i,:)*Stk_CR(:,k))*NEh2CR(j,k)
          EndDo !k=1,3
       EndDo !j=1,3
    EndDo !i=1,3
@@ -904,9 +862,7 @@ Subroutine EI_PolSetUp(Nr_IntFer, IntfBase, i_chunk, VoxLoc, AntPeak_OffSt, Cnu_
    Real(dp) :: Rtime(1:2*IntfNuDim)
    Complex(dp) :: Cnu0(0:IntfNuDim), Cnu1(0:IntfNuDim)
    Real(dp) :: RDist !, dt_AntPix
-   !Real(dp) :: W_p, W_t  !, SumDiff, SumSq, Del_p, Del_t, sw_p, sw_t
    Complex(dp) :: Phase_0, dPhase_0, Phase_1, dPhase_1
-   !Real(dp) :: dt_AntPix_0, dt_AntPix_1
    !
    IntfDim=2*IntfNuDim  !  should be about =512
    Cnu_p0(:,:)=0.
@@ -1080,3 +1036,149 @@ Subroutine WriteDelChiPeak(i_chunk, DelChi,PartChiSq,PartChi2Int)
    write(2,"(A,F8.2)") 'chi^2/ndf=',ChiSq
    Return
 End Subroutine WriteDelChiPeak
+! ============================================
+Subroutine RefinedChi2Analysis(Power_p, Power_t, wEtime_ap, wEtime_at, wEtime_Mp, wEtime_Mt, Ns, Nr_IntFer, i_chunk)
+!(WWidth, i_chunk, FileA, file, Label, Nr_s, QPulse_s, AvMS_s, Chi2Mean)
+!  To determine the RMS amplitude difference of antennas per station, Sigma_stat
+!  This Sigma_stat can be compared with the RMS-difference between average and fit.
+!  Notation: N_a=number of antennas for a station and one polarization
+!  $ M_s(t)= \sum_{a=1}^{N_a} Ampl_a(t) /N_a $
+!  $ MS_s(t)= \( \sum_{a=1}^{N_a} Ampl_a^2(t)\) /N_a - M_s^2(t) $
+!  $ \sigma_s^2 = \( \sum_{t=1}^{N_t} MS_s(t)\) /N_t \times N_a/(N_a-1) $ and $(\sigma_s^2=1 if  N_a=1)$
+!  $ Q_s = frac{1}{N_t \, \sigma_s^2} \sum_{t=1}^{N_t} \(M_s(t)-Mod_s(t)\)^2 $
+!  verified that $(N_a-1)=frac{1}{N_t \, \sigma_s^2} \sum_{t=1}^{N_t} \sum_{a=1}^{N_a} \(Ampl_a(t)-M_s(t)\)^2 $
+
+   use constants, only : dp
+   use Chunk_AntInfo, only : Ant_Stations, Nr_UniqueStat, Unique_StatID,  Ant_IDs ! , Ant_pos
+   Use Interferom_Pars, only :  IntFer_ant,  Nr_IntferCh, N_smth
+   Use Interferom_Pars, only : Power3, Power5, Chi2Mean
+   Use Interferom_Pars, only : QPulse_s  !  needed for curtainplot,  QPulse_s(1:Nr_UniqueStat,1:2)
+   use StationMnemonics, only : Statn_ID2Mnem
+   use unque, only : GenSort
+   Implicit none
+   Integer, intent(in) :: Ns, Nr_IntFer, i_chunk
+   Real(dp), intent(in) :: Power_p(1:Nr_IntFer), Power_t(1:Nr_IntFer)
+   Complex(dp), intent(in) :: wEtime_ap(-N_smth:N_smth,1:Nr_IntFer), wEtime_at(-N_smth:N_smth,1:Nr_IntFer)
+   Complex(dp), intent(in) :: wEtime_Mp(-N_smth:N_smth,1:Nr_IntFer), wEtime_Mt(-N_smth:N_smth,1:Nr_IntFer)
+!   Real(dp), intent(in) :: dChi_sp(*), dChi_st(*), StPower_p(*), StPower_t(*), Chi2pDF, VoxLoc(1:3)
+   Integer :: Nr_s(1:Nr_UniqueStat)
+!   Real(dp):: QPulse_s(1:Nr_UniqueStat,1:2)
+!   Real(dp) :: AvMS_s(1:Nr_UniqueStat,1:2)
+   !
+   Complex(dp) :: Mean_s(-Ns:Ns,1:2), Mdl_s(-Ns:Ns,1:2)
+   Real(dp) :: MS_s(-Ns:Ns,1:2), StPowr(1:Nr_UniqueStat), ModErr(-Ns:Ns), AveModErr, DatErr
+   Real(dp) :: Devp, Devt, ApS, Pow, Pow3, Pow5, Med_dChis(1:2), ForSorting(1:Nr_UniqueStat)
+   Integer :: i_stat, i_ant, Stat_ID, i_pol, j_IntFer
+   Integer :: TNr
+   !
+   !   write(2,*) '!wEtime_ap',Ns, wEtime_ap(-Ns:Ns,10)
+   !   write(2,*) '!wEtime_at',Ns, wEtime_at(-Ns:Ns,10)
+   !   write(2,*) '!wEtime_Mp',Ns, wEtime_Mp(-Ns:Ns,10)
+   !   write(2,*) '!wEtime_Mt',Ns, wEtime_Mt(-Ns:Ns,10)
+   !
+   Nr_s(:)=0
+   QPulse_s(:,:)=1.
+   !AvMS_s(:,:)=1.
+   Chi2Mean=0
+   StPowr(:)=0.
+   TNr=0 ! total number of antennas contributing to chi^2
+   !write(2,*) '!Analyze_AmpScat; width', WWidth, Nr_UniqueStat, Nr_IntFerCh(i_chunk)
+   Do i_stat=1, Nr_UniqueStat
+      Mean_s(:,:)=0.
+      MS_s(:,:)=0.
+      Mdl_s(:,:)=0.
+      Stat_ID=Unique_StatID(i_stat)
+      Do j_IntFer=1,Nr_IntFer
+         i_ant=IntFer_ant(j_IntFer,i_chunk)
+         If(Ant_Stations(I_ant,i_chunk).ne.Stat_ID) cycle
+         Nr_s(i_stat)=Nr_s(i_stat)+1
+         !write(2,*) '!Nr_s', Nr_s(i_stat), Stat_ID
+         StPowr(i_stat)=StPowr(i_stat) + Power_p(j_IntFer) + Power_t(j_IntFer) ! sum two polarizations
+         Mean_s(-Ns:Ns,1)=Mean_s(-Ns:Ns,1) + wEtime_ap(-Ns:Ns,j_IntFer) ! the data
+     !    write(2,*) '!wEtime_ap',Ns, j_IntFer, wEtime_ap(-Ns:Ns,j_IntFer)
+         Mean_s(-Ns:Ns,2)=Mean_s(-Ns:Ns,2) + wEtime_at(-Ns:Ns,j_IntFer)
+         MS_s(-Ns:Ns,1)=MS_s(-Ns:Ns,1) + ABS(wEtime_ap(-Ns:Ns,j_IntFer))**2
+         MS_s(-Ns:Ns,2)=MS_s(-Ns:Ns,2) + ABS(wEtime_at(-Ns:Ns,j_IntFer))**2
+         Mdl_s(-Ns:Ns,1)=Mdl_s(-Ns:Ns,1) + wEtime_Mp(-Ns:Ns,j_IntFer)   ! the model
+         Mdl_s(-Ns:Ns,2)=Mdl_s(-Ns:Ns,2) + wEtime_Mt(-Ns:Ns,j_IntFer)
+      EndDo
+      If(Nr_s(i_stat).gt.1) Then
+         StPowr(i_stat)=StPowr(i_stat) ! ???????????????????
+         Do i_pol=1,2
+            Mdl_s(-Ns:Ns,i_pol)=Mdl_s(-Ns:Ns,i_pol)/Nr_s(i_stat)
+            Mean_s(-Ns:Ns,i_pol)=Mean_s(-Ns:Ns,i_pol)/Nr_s(i_stat)
+            MS_s(-Ns:Ns,i_pol)=(MS_s(-Ns:Ns,i_pol)/Nr_s(i_stat) - ABS(Mean_s(-Ns:Ns,i_pol))**2)
+            ModErr(-Ns:Ns)=(0.1*abs(Mdl_s(-Ns:Ns,i_pol)))**2 + (0.1*abs(Mean_s(-Ns:Ns,i_pol)))**2
+            AveModErr=sum(ModErr(-Ns:Ns))/(2*Ns+1)
+            DatErr=Sum(MS_s(-Ns:Ns,i_pol))*Nr_s(i_stat)/((2*Ns+1)*(Nr_s(i_stat)-1)) ! have this per degree of freedom
+            !AvMS_s(i_stat,i_pol)=AvMS_s(i_stat,i_pol)+ (0.05**2)*Sum(abs(MS_s(-Ns:Ns,i_pol))**2)/(2*Ns+1) ! Add 5% modelling error (estimate)
+      !      AvMS_s(i_stat,i_pol)=DatErr
+     !       write(2,"(A,99F7.2)") '!Analyze_AmpScat; Mdl_s', Mdl_s(-Ns:Ns,i_pol)
+      !      write(2,"(A,99F7.2)") '!Analyze_AmpScat; Mean_s', Mean_s(-Ns:Ns,i_pol)
+      !      write(2,"(A,99F7.2)") '!Analyze_AmpScat; diff', (ABS(Mdl_s(:,i_pol)-Mean_s(:,i_pol))**2)/AvMS_s(i_stat,i_pol)
+            !average RMS
+            QPulse_s(i_stat,i_pol)=sum(ABS(Mdl_s(:,i_pol)-Mean_s(:,i_pol))**2/(DatErr+AveModErr+ModErr(:))) /(2*Ns+1)
+               !write(2,*) '!', DatErr, AveModErr, Statn_ID2Mnem(Unique_StatID(i_stat)),i_pol,QPulse_s(i_stat,i_pol)
+               !write(2,"(A,T9,20(10F6.1,';'))") 'Mod',  abs(Mdl_s(-Ns:Ns,i_pol))
+               !write(2,"(A,T9,20(10F6.1,';'))") 'Dat',  abs(Mean_s(-Ns:Ns,i_pol))
+               !write(2,"(A,T9,20(10F6.1,';'))") 'dif',  abs(Mdl_s(:,i_pol)-Mean_s(:,i_pol))
+               !write(2,"(A,T9,20(10F6.1,';'))") 'ModErr',  ModErr(:)
+               !write(2,"(A,T9,20(10F6.1,';'))") 'dX^2', ABS(Mdl_s(:,i_pol)-Mean_s(:,i_pol))**2/(DatErr+AveModErr+ModErr(:))
+            Chi2Mean=Chi2Mean+ QPulse_s(i_stat,i_pol)
+            TNr=TNr+1
+         EndDo
+      EndIf
+ !     If(QPulse_s(i_stat,1).gt.3 .or. QPulse_s(i_stat,2).gt.3) &
+ !     Write(2,"(A,A,I2,A,2F7.2,A,2F7.4)") ' sigma:', Statn_ID2Mnem(Unique_StatID(i_stat)), Nr_s(i_stat),', chi^2 ' &
+ !           , QPulse_s(i_stat,1:2), ', Standard deviations=',AvMS(:)
+      !Stop
+   EndDo ! i_stat=1,Nr_UniqueStat
+   !
+   ApS=Nr_IntFerCh(i_chunk)/Nr_UniqueStat    ! Mean # Antennas per station
+   Chi2Mean=Chi2Mean*ApS/TNr     ! effectively, divide by nr of stations
+   !write(2,"(A,F7.2,A,I4)") 'Quality of fit to mean amplitude of stations, Chi^2/DoF=',Chi2Mean,', DoF=',TNr
+   !
+   ! Mark the power in the poorest stations, first find criterium for 'poorness' of a station
+   ! Find Median of the differential chi^2
+   ForSorting(1:Nr_UniqueStat)=QPulse_s(1:Nr_UniqueStat,1)
+   Call GenSort(Nr_UniqueStat,ForSorting)
+   Med_dChis(1)=ForSorting((Nr_UniqueStat+1)/2)
+   ForSorting(1:Nr_UniqueStat)=QPulse_s(1:Nr_UniqueStat,2)
+   Call GenSort(Nr_UniqueStat,ForSorting)
+   Med_dChis(2)=ForSorting((Nr_UniqueStat+1)/2)
+   !write(2,"(T4,A,F7.2,A,F7.2,F6.2)") '!NewChi2pDF, median_p=',Med_dChis(1),', _t=',Med_dChis(2), 1/ApS
+   write(2,"(A,F7.2,A,I4,A,F7.2,A,F7.2,F6.2)") 'Quality of fit to mean amplitude of stations, Chi^2/DoF=',Chi2Mean, &
+      ', DoF=',TNr, ', median_p=',Med_dChis(1),', _t=',Med_dChis(2)
+   !
+   ! Mark the power in the poorest stations
+   Pow=0.
+   Pow3=0.
+   Pow5=0.
+   Do i_stat=1,Nr_UniqueStat  ! put labels
+      Devp=QPulse_s(i_stat,1)!*ApS
+      Devt=QPulse_s(i_stat,2)!*ApS
+      !
+      If(Devp.gt. 5 .or. Devt.gt. 5) Then
+         Pow5=Pow5+ StPowr(i_stat)
+         Write(2,"(T3,3A,2F7.2,A, g12.3,2F7.1)") ' 5 sigma:', Statn_ID2Mnem(Unique_StatID(i_stat)), &
+            ', diff chi^2=', QPulse_s(i_stat,1), QPulse_s(i_stat,2), ', Power=', StPowr(i_stat) !, 1./AvMS_s(i_stat,1), 1./AvMS_s(i_stat,2)
+      Else If(Devp.gt. 3 .or. Devt.gt. 3) Then
+         Pow3=Pow3+ StPowr(i_stat)
+         Write(2,"(T3,3A,2F7.2,A,g12.3,2F7.1)") '3 sigma:', Statn_ID2Mnem(Unique_StatID(i_stat)), &
+            ', diff chi^2=', QPulse_s(i_stat,1), QPulse_s(i_stat,2), ', power=', StPowr(i_stat) !, 1./AvMS_s(i_stat,1), 1./AvMS_s(i_stat,2)
+      Else
+         Pow =Pow + StPowr(i_stat)
+         !Write(2,"(T3,3A,2F7.2,A,2g12.3,2F7.1)") '  !QPulse:<3 sigma:', Statn_ID2Mnem(Unique_StatID(i_stat)), &
+         !   ', chi^2 Standard deviations=', QPulse_s(i_stat,1), QPulse_s(i_stat,2), ', weight=', &
+         !   pp, pt, 1./AvMS_s(i_stat,1), 1./AvMS_s(i_stat,2)
+      EndIf
+   Enddo
+   Pow=Pow+Pow3+Pow5
+   Power3=100.*(Pow3+Pow5)/pow
+   Power5=100.*Pow5/pow
+   write(2,"(T4,A,F8.0,A,F5.1,A,F5.1,A)") 'Received power=',Pow,', beyond 3 sigma=', Power3,'%, >5 =', Power5,'%'
+   !
+   !stop 'RefinedChi2Analysis'
+   !
+   Return
+End Subroutine RefinedChi2Analysis

@@ -14,9 +14,16 @@ if NOT exist %LL_bin%\libLOFLI.a (
 
 cd %LL_bin%
 
+@if %Prog% ==  DataSelect  (
+set LocLib=%DISLIN%\dismg_d.a -luser32 -lgdi32 -lopengl32
+set FCFLAGS=%FCFLAGS% -cpp -DWINDOWS=.t.
+)
+
+echo LocalLibr %LocLib%
+
 if NOT exist %prog%.exe (
   echo Create %prog%.exe
-  gfortran  %FCFLAGS% -o %Prog%.exe %LL_src%\%Prog%.f90 %LOFLIinc%  %LOFLIlib%
+  gfortran  %FCFLAGS% -o %Prog%.exe %LL_src%\%Prog%.f90 %LOFLIinc%  %LOclib% %LOFLIlib%
   del *.mod
 )
 

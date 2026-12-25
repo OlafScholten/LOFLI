@@ -21,12 +21,12 @@ Subroutine InterferometerRun
    Use Interferom_Pars, only : Polar, NewCenLoc, ChainRun,  AmpltPlot, i_chunk
    Use Interferom_Pars, only : N_pix, d_loc, CenLocPol, CenLoc, PixLoc, IntFer_ant
    Use Interferom_Pars, only : SumStrt, SumWindw, NrSlices, SliceLen
-   Use Interferom_Pars, only : N_smth, NrPixSmPowTr
+   Use Interferom_Pars, only : N_smth, NrPixSmPowTr, MakeContourPlots
    use DataConstants, only : OutFileLabel, DataFolder, Time_Dim !, Cnu_dim,
    use Chunk_AntInfo, only : StartT_sam, TimeFrame,   NoiseLevel, RefAnt, Simulation
    use ThisSource, only : CurtainHalfWidth, PeakNrTotal, Peak_eo, ChunkNr, Peakpos, SourcePos, TotPeakNr, PeakNr
    use FFT, only : RFTransform_su, DAssignFFT !, RFTransform_CF, RFTransform_CF2CT
-   use HDF5_LOFAR_Read, only : CloseDataFiles
+   use HDF5_DataRead, only : CloseDataFiles
    use GLEplots, only : GLEplotControl
    use PredefinedTracks, only : PreDefTrackFile
    Implicit none
@@ -36,7 +36,7 @@ Subroutine InterferometerRun
    character(Len=1) :: Mark
    Character(LEN=lnameLen) :: lname
    Real(dp) :: StartTime_ms, GridVolume(1:3), BoxFineness, WindowTime_ms
-   Integer :: Date_T(8)
+   Integer :: Date_T(8), AntReadErr
    Character*7 :: PreAmble
    Real(dp), external :: tShift_ms
    !    .
@@ -125,11 +125,12 @@ Subroutine InterferometerRun
    StartT_sam(i_chunk)=(StartTime_ms/1000.d0)/sample  ! in sample's
    TimeFrame=i_chunk   ! not sure this is really used
    Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-   Call AntennaRead(i_chunk, CenLoc)
-   If(Simulation.eq."") Then
-      CALL CloseDataFiles()    ! no more reading of antenna data
-   EndIf
+   Call AntennaRead(i_chunk, CenLoc, AntReadErr)
+ !  If(Simulation.eq."") Then
+ !     CALL CloseDataFiles()    ! no more reading of antenna data
+ !  EndIf
    call DAssignFFT()                   !>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+   If(AntReadErr.ne.0) return
    !
    If(NoiseLevel.lt.0) NoiseLevel=0.2
    !
@@ -153,7 +154,7 @@ Subroutine InterferometerRun
    !trim(DataFolder)//TRIM(OutFileLabel)//'IntfSpecPowMx'//TRIM(txt)//'.dat'
    !Open(UNIT=10,STATUS='unknown',ACTION='WRITE',FILE='GLE-plots.sh')
    !write(2,*) '!PlotAllCurtainSpectra=', SumStrt,SumWindw, CurtainHalfWidth
-   If((CurtainHalfWidth.gt.0) .and. (NrPixSmPowTr.lt.10) ) then
+   If((CurtainHalfWidth.gt.0) .and. (NrPixSmPowTr.lt.10) .and. MakeContourPlots ) then
       If(NrPixSmPowTr.gt.1) Then
          Call PlotMultContours  ! should be called before curtainplotting since files will be deleted thereafter
       EndIf
@@ -176,8 +177,8 @@ Subroutine InterferometerRun
    !
    If(NrSlices.gt.1 .and. Polar) Call GLEplotControl(PlotType=TRIM(PreAmble)//'Track', &
             PlotName=TRIM(PreAmble)//'Track'//TRIM(OutFileLabel), PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel) )
-   Call GLEplotControl(PlotType=TRIM(PreAmble)//'Contour', PlotName=TRIM(PreAmble)//'Contour'//TRIM(OutFileLabel), &
-            PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel))
+   If(MakeContourPlots) Call GLEplotControl(PlotType=TRIM(PreAmble)//'Contour', &
+      PlotName=TRIM(PreAmble)//'Contour'//TRIM(OutFileLabel), PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel))
    Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'IntfSpecWin*.csv')
    Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'_EISpec*.dat')
    Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'Interferometer*.z', Submit=.true.)
@@ -205,9 +206,9 @@ Subroutine ChainRuns(NewCenLoc, WindowTime_ms)
    Use Interferom_Pars, only : PixPowOpt, RefinePolarizObs
    Use Interferom_Pars, only : Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse
    use DataConstants, only : OutFileLabel, DataFolder, Calibrations, RunMode, Time_Dim !, Cnu_dim,
-   use Chunk_AntInfo, only : TimeBase, ExcludedStat, NoiseLevel,  Simulation, SaturatedSamplesMax
+   use Chunk_AntInfo, only : TimeBase, ExcludedStat, NoiseLevel,  Simulation, SaturatedSamplesMax, CalibratedOnly
    use FitParams, only : AntennaRange
-   use Chunk_AntInfo, only : SignFlp_SAI, PolFlp_SAI, BadAnt_SAI, StartT_sam
+   use Chunk_AntInfo, only : SAI_SignFlp, SAI_PolFlp, SAI_BadAnt, StartT_sam
    use PredefinedTracks, only : GetTrPos, GetTrTime, PreDefTrackFile, t_track
    Implicit none
    Real(dp), intent(inout) :: NewCenLoc(1:3)
@@ -221,10 +222,10 @@ Subroutine ChainRuns(NewCenLoc, WindowTime_ms)
    character*100 :: shellin, IntfRun_file
    Character*5 :: RunOption='TRI-D' !, E_FieldsCalc
    Real(dp), external :: tShift_ms
-   Logical :: FollowCenterIntensity=.false.
+   Logical :: FollowCenterIntensity=.true.  ! does so for trid, for Atrid it stays put since CENLOC corresponds to the last source that was ran
    NAMELIST /Parameters/ RunOption &!, E_FieldsCalc  &  ! just those that are of interest for interferometry
          , IntfSmoothWin, TimeBase, PixPowOpt, RefinePolarizObs  &
-         , SignFlp_SAI, PolFlp_SAI, BadAnt_SAI, Calibrations, SaturatedSamplesMax &
+         , SAI_SignFlp, SAI_PolFlp, SAI_BadAnt, Calibrations, SaturatedSamplesMax, CalibratedOnly &
          , ExcludedStat, OutFileLabel, ChainRun, NoiseLevel, AntennaRange    &
          , Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse
    !
