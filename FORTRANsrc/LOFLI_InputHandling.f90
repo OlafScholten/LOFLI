@@ -257,7 +257,7 @@ Subroutine ReadPeakFitInfo(NEh)
    Real(dp), intent(out) :: NEh(1:3)
    integer :: i_eo, i_chunk, i_dist, i, j, k, i_c,i_ca,i_eoa, i_d, n_shft, i_type
    Character(len=6) :: Station_Mnem, ExclStMnem(1:Used_StationNr)
-   integer :: i_Peak, nxx
+   integer :: i_Peak, nxx, AntReadErr
    Integer, parameter :: lnameLen=300
    Character(LEN=lnameLen) ::  lname
    character*10 :: txt
@@ -410,7 +410,7 @@ Subroutine ReadPeakFitInfo(NEh)
          ChunkFocus(1:3,n_chunk)=NEh(:)
          write(*,"(A,F7.2,A)") achar(27)//'[45m reading t=',T1,' ms'//achar(27)//'[0m'
          StartT_sam(n_chunk)=(T1/1000.d0)/sample  ! in sample's
-         Call AntennaRead(n_chunk,NEh(:))
+         Call AntennaRead(n_chunk,NEh(:), AntReadErr)
           !
          If(RunMode.eq.2) Then
             Call Find_unique_StatAnt()
@@ -490,7 +490,8 @@ Subroutine PrntNewSources(ZeroCalOffset, OutUnit)
    use ThisSource, only : Nr_Corr, CorrAntNrs, ExclStatNr
    use Chunk_AntInfo, only : Ant_Stations, Unique_StatID, Nr_UniqueStat, StartT_sam, ChunkStTime_ms, ChunkFocus
    use Constants, only : Sample
-   use DataConstants, only : RunMode, Used_StationNr
+   use DataConstants, only : RunMode, Used_StationNr, Calibrations
+   Use Calibration, only : NewCalibrationFile
    use StationMnemonics, only : Statn_ID2Mnem
    Implicit none
    Real(dp), intent(in) :: ZeroCalOffset
@@ -561,6 +562,7 @@ Subroutine PrntNewSources(ZeroCalOffset, OutUnit)
       Endif
       Call PrntCompactSource(i_Peak,ZeroCalOffset, OutUnit)
    Enddo  !  i_Peak = 1,PeakNrTotal
+   write(OutUnit,*) '--------------- Used Calibrations= "', TRIM(Calibrations), '", Generated: "',Trim(NewCalibrationFile),'"'
    !
 End Subroutine PrntNewSources
 !==========================================

@@ -12,7 +12,7 @@ Subroutine ExplorationRun
    use GLEplots, only : GLEplotControl
    Implicit none
    !
-   Integer :: j,i_chunk, ChunkNr_start, ChunkNr_stop, units(0:2), i_expl
+   Integer :: j,i_chunk, ChunkNr_start, ChunkNr_stop, units(0:2), i_expl, AntReadErr
    Real*8 :: StartTime_ms, StartingTime, StoppingTime, dt_ms
    Real*8 :: SourceGuess(3,1) ! = (/ 8280.01,  -15120.48,    2618.37 /)     ! 1=North, 2=East, 3=vertical(plumbline); dimension needed for "Call FindCallibr(SourceGuess)"
    Integer :: ir_file,ir_grp,ir_dst, DATA_LENGTH, SAMPLE_NUMBER_first, i_dist, i_guess, TimeFr
@@ -56,13 +56,15 @@ Subroutine ExplorationRun
          SourceGuess(1,i_chunk)= (2*j-1)* 40000.  ! [km]  ,  toggle between +/- 40 km
          SourceGuess(2,i_chunk)= (i_guess-j-1)* 40000.  ! [km]  ,  toggle between +/- 40 km
          Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-         Call AntennaRead(i_chunk,SourceGuess(:,i_chunk))
+         Call AntennaRead(i_chunk,SourceGuess(:,i_chunk), AntReadErr)
          Call DAssignFFT()
+         If(AntReadErr.ne.0) exit
          !Call Find_unique_StatAnt()
          Call FindCallibr(SourceGuess, XcorelationPlot)
          !Write(2,*) 'number of close peaks in even&odd:',PeakD_nr
          !Call SourceFind(TimeFrame,SourceGuess,units)
       Enddo !  i_guess=1,4
+      If(AntReadErr.ne.0) exit
       Call GetSpectStats(i_chunk, i_expl)
       !stop 'Explore test'
    enddo

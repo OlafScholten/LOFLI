@@ -1,4 +1,4 @@
-Subroutine AntennaRead(i_chunk,SourceGuess)
+Subroutine AntennaRead(i_chunk,SourceGuess, AntReadErr)
 !  v18 : Normalization is changed
     ! Convention for i_ant
     ! i_ant runs from 1 till  Ant_nr(i_chunk), a sequential number for all antennas for which there are data in this chunk
@@ -13,20 +13,24 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
    use constants, only : dp,sample, sample_ms, HeightCorrectIndxRef, ci, pi
    use DataConstants, only : Time_dim, Diagnostics, Production, OutFileLabel, RunMode , ChunkNr_dim
    use DataConstants, only : Ant_nrMax, HAnt_nrMax, LAnt_nrMax, Used_HStationNr
-   use Chunk_AntInfo, only : ExcludedStatID, StartT_sam, BadAnt_nr, BadAnt_SAI, DataReadError, AntennaNrError
-   use Chunk_AntInfo, only : ExcludedStat_max, SgnFlp_nr, PolFlp_nr, SignFlp_SAI, PolFlp_SAI, BadAnt_SAI, SaturatedSamplesMax
+   use Chunk_AntInfo, only : ExcludedStatID, StartT_sam, BadAnt_nr, DataReadError, AntennaNrError
+   use Chunk_AntInfo, only : ExcludedStat_max, SignFlp_nr, PolFlp_nr, SAI_SignFlp, SAI_PolFlp, SAI_BadAnt, SaturatedSamplesMax
    use Chunk_AntInfo, only : Ant_Stations, Ant_IDs, Ant_nr, LBA_nr, HBA_nr, Ant_NrMax, Ant_pos, CalibratedOnly
    use Chunk_AntInfo, only : CTime_spectr, CTime_Hspectr, Ant_RawSourceDist, Simulation, WriteSimulation
-   use Chunk_AntInfo, only : NormOdd, NormEven, NormHOdd, NormHEven ! Powr_eo,NAnt_eo
+   use Chunk_AntInfo, only : NormOdd, NormEven, NormHOdd, NormHEven, Data_structure ! Powr_eo,NAnt_eo
    !use StationMnemonics, only : Statn_ID2Mnem, Statn_Mnem2ID
-   use HDF5_LOFAR_Read, only : filename, Group_names, Group_nr ! , Group_max
-   use HDF5_LOFAR_Read, only : DSet_names, DSet_nr, Ant_ID, STATION_ID !, DSet_max, ANTENNA_POSITION
-   use HDF5_LOFAR_Read, only : DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, DIPOLE_CALIBRATION_DELAY
+!   use HDF5_LOFAR_Read, only : filename, Group_names, Group_nr ! , Group_max
+!   use HDF5_LOFAR_Read, only : DSet_names, DSet_nr, Ant_ID, STATION_ID !, DSet_max, ANTENNA_POSITION
+   !use HDF5_LOFAR_Read, only : DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, DIPOLE_CALIBRATION_DELAY
    !use HDF5_LOFAR_Read, only : GetFileName, ListGroups, ListDataAtt, ListGroupStructure
-   use HDF5_LOFAR_Read, only : GetDataChunk
-   Use StationMnemonics, only : Station_ID2Mnem, Statn_ID2Mnem
+   !
+   !use HDF5_LOFAR_Read, only : file_ID, group_id, dset_id ! handles
+   use HDF5_LOFAR_Read, only : LOFAR_vers, Fields_max
+   !
+   use HDF5_DataRead, only : GetDataChunk
+   Use StationMnemonics, only : Station_ID2Mnem, Statn_ID2Mnem, Station_IDconvert
    use FFT, only : RFTransform_CF, RFTransform_su, DAssignFFT, RFTransform_CF2CT, RFTransform_CF_Filt,Hann
-   Use Calibration, only : Station_ID2Calib
+   Use Calibration, only : Station_ID2Calib, CalFilFound
    Use FitParams, only : Alloc_FitParams
    use ThisSource, only : Alloc_ThisSource
    use GLEplots, only : GLEplotControl
@@ -34,6 +38,7 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
    Implicit none
    Integer, intent(in) :: i_chunk
    Real*8, intent(in) :: SourceGuess(3) ! = (/ 8280.01,  -15120.48,    2618.37 /)     ! 1=North, 2=East, 3=vertical(plumbline)
+   Integer, intent(out) :: AntReadErr
    !
    logical :: file14open=.false., file15open=.false.
    Integer :: U_bk, U_flt
@@ -44,14 +49,11 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
    integer :: Cnu_dim, Dset_offset, Sample_Offset, DataReadErr, NAnt_eo(0:1, 0:1)
    Real*8 :: Powr, Powr_eo(0:1,0:1), NormEvenOdd=1.d2
    Real(dp) :: nu_Fltr(0:Time_dim/2) !, Av, Bv, FiltFact
-   !Integer, save :: WallCount
-   !Real,save :: CPUstartTime, CPUstopTime=-1., WallstartTime=0, WallstopTime=-1.
-   !Real,save :: TotCPURead=0., TotCPUFit=0., TotWallRead=0., TotWallFit=0.
    !
    Integer :: j,NZero, N_one, ChMax, ChMin,i_file,i_grp,i_dst, ir_file,ir_grp,ir_dst, i_type !, it_min, it_max
-   Integer :: i_ant, i_time, i_eo, unt, nxx, StAntID, sgn,  AntNr_lw, AntNr_up
+   Integer :: i_ant, i_time, i_eo, unt, nxx, StAntID, sgn,  AntNr_lw, AntNr_up, DSet_nr, Group_nr
    Real*8 :: SubSample_Offset, LFRAnt_crdnts(3), RDist, T_Offset,StatAnt_Calib !,StartTime_ms
-   Logical :: Dubbel,test, Calibrated
+   Logical :: Dubbel,test, Calibrated, exists
    Logical, save :: FirstPass=.true., HBA, LBA
    character*8 :: Ant_name
    !Logical ::    QuickCurtain=.true.
@@ -59,6 +61,15 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
    Integer ::   i_sample, i, nu_i, nu_f
    Real(dp) ::   Location(1:3), X, Av,Bv
    Character(len=6) :: Station_Mnem
+   Character(len=150) :: Group_names(1:Fields_max)
+   Character(len=150) :: filename
+   Character(len=150) :: AntDataName
+   Character(len=250) :: line
+   Character(len=1) :: POLARIZATION
+   Real(dp) :: ANTENNA_POSITION(3)
+   Integer :: DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, STATION1_ID, STATION_ID, Ant_ID
+   Integer, save :: Absolute_TIME_ref =-1
+   Real(dp) :: DIPOLE_CALIBRATION_DELAY
    !
    Cnu_dim=Time_dim/2
    ! time recording
@@ -84,7 +95,7 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
    ! In main program, after option selection:
    Inquire(unit=14, opened=file14open)
    Inquire(unit=15, opened=file15open)
-   !write(2,*) '!Ant-Read, Ant_nrMax:', LAnt_nrMax, HAnt_nrMax, Ant_nrMax
+   !write(2,*) '!Ant-Read, L_vers, Ant_nrMax:',LOFAR_vers, LAnt_nrMax, HAnt_nrMax, Ant_nrMax
    HBA=.false.
    If(HAnt_nrMax.gt.0) HBA=.true.
    LBA=.false.
@@ -95,10 +106,20 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
       If(LBA) Then
          If(file14open) then
             Rewind(unit=14)
-            Rewind(unit=12)
+            If(Data_structure.ne.3) Rewind(unit=12)
          Else
-            Open(unit=12,STATUS='unknown',ACTION='read',FORM ="unformatted", FILE = 'Book/RFI_Filters-v18.uft')
-            Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v18.dat')
+!            INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v26.dat', exist=exists)  ! use , Data_structure instead
+            If(Data_structure.eq.2) Then
+!               LOFAR_vers=2
+               Open(unit=12,STATUS='unknown',ACTION='read',FORM ="unformatted", FILE = 'Book/RFI_Filters-v26.uft')
+               Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v26.dat')
+            ElseIf(Data_structure.eq.1) Then
+!               LOFAR_vers=1
+               Open(unit=12,STATUS='unknown',ACTION='read',FORM ="unformatted", FILE = 'Book/RFI_Filters-v18.uft')
+               Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v18.dat')
+            ElseIf(Data_structure.eq.3) Then
+               Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v2x.dat')
+            EndIf
          EndIf
       EndIf
       If(HBA) Then
@@ -106,8 +127,16 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
             Rewind(unit=15)
             Rewind(unit=13)
          Else
-            Open(unit=13,STATUS='unknown',ACTION='read',FORM ="unformatted", FILE = 'Book/HRFI_Filters-v18.uft')
-            Open(unit=15,STATUS='old',ACTION='read', FILE = 'Book/HLOFAR_H5files_Structure-v18.dat')
+!            INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v26.dat', exist=exists)  !
+            If(Data_structure.eq.2) Then
+!               LOFAR_vers=2
+               Open(unit=13,STATUS='unknown',ACTION='read',FORM ="unformatted", FILE = 'Book/HRFI_Filters-v26.uft')
+               Open(unit=15,STATUS='old',ACTION='read', FILE = 'Book/HLOFAR_H5files_Structure-v26.dat')
+            ElseIf(Data_structure.eq.1) Then
+!               LOFAR_vers=1
+               Open(unit=13,STATUS='unknown',ACTION='read',FORM ="unformatted", FILE = 'Book/HRFI_Filters-v18.uft')
+               Open(unit=15,STATUS='old',ACTION='read', FILE = 'Book/HLOFAR_H5files_Structure-v18.dat')
+            EndIf
          EndIf
          !write(2,*) '!File 14 opened:', 'Book/LOFAR_H5files_Structure-v18.dat'
          !flush(unit=2)
@@ -146,12 +175,15 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
    AntNr_lw=1
    Powr_eo(:,:)=0.  ; NAnt_eo(:,:)=0.
    test=.false.
+   !write(*,*) '!AntRead ,Production=', Production
    Do i_type=0,1
       ir_file=0 ; ir_grp=0 ; ir_dst=0
+      !write(*,*) '!AntRead ,i_type=', i_type, LBA, HBA
       If(i_type.eq.0) Then
          If(.not. LBA) cycle
          U_bk=14
          U_flt=12
+         If(.not. Production) write(*,"(A)", ADVANCE='NO') 'LBA-file#:'  ! [1000D    !  //achar(27)//'[0m.'
       ElseIf(i_type.eq.1) Then
          If(.not. HBA) cycle
          U_bk=15
@@ -159,125 +191,171 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
       Endif
       Do i_file=1,130 ! 10 !80
       !i_file=1 ; rewind(unit=14)
+         !write(*,*) '!AntRead ,i_file=', i_file, FirstPass
          read(U_bk,*,IOSTAT=nxx)  Group_nr, filename
          If(nxx.ne.0) exit
          If(FirstPass .and. (i_file.eq.1))  write(2,*) 'First data file name=',filename
          !If(Production) write(2,*) 'file #=',i_file,', name=',filename
          !write(2,*) 'file #=',i_file,', name=',filename
-         If(.not. Production) write(*,"(A,i3)", ADVANCE='NO') achar(27)//'[100D'//'file#=',i_file  ! [1000D    !  //achar(27)//'[0m.'
+         !write(*,*) '!AntRead ,file #=',i_file,', name=',trim(filename), ', prod=', Production
+         If(.not. Production) write(*,"(i2)", ADVANCE='NO') i_file  ! [1000D    !  //achar(27)//'[0m.'
+         !If(.not. Production) write(*,"(A,i3)", ADVANCE='NO') achar(27)//'[100D'//'file#=',i_file  ! [1000D    !  //achar(27)//'[0m.'
          Do i_grp=1,Group_nr
-             read(U_bk,*) DSet_nr, Group_Names(i_grp)
-             If(Diagnostics) Write(2,"(A,i0,A,A)") 'Group#',i_grp,' : ',trim(Group_names(i_grp))
-             Do i_dst=1,DSet_nr
-                 read(U_bk,*) DSet_Names(i_dst), STATION_ID, Ant_ID
-                 !write(*,*) DSet_nr, Group_Names(i_grp), DSet_Names(i_dst), STATION_ID, Ant_ID
-                 !If(STATION_ID .eq. 150) cycle  !  throuw out RS310  ****************************
-                 If( COUNT(ExcludedStatID .eq. STATION_ID) .gt. 0) cycle
-                 STATION_ID=STATION_ID*10 + i_type
-                 StAntID= STATION_ID * 100 + Ant_ID
-                 !write(2,*) DSet_nr, Group_Names(i_grp), DSet_Names(i_dst), STATION_ID, Ant_ID
-                 i_eo=Mod(Ant_ID,2)
-                 If( COUNT((PolFlp_SAI(1:PolFlp_nr)+i_eo) .eq. StAntID) .gt. 0) then
-                     If(Diagnostics) &
-                        write(2,*) '****Pole-Flip antenna:',STATION_ID,Ant_ID
-                     ! cycle
-                     Ant_ID=Ant_ID+1-2*i_eo
-                     StAntID= STATION_ID * 100 + Ant_ID
-                 endif
-                 !
-                 If( COUNT(BadAnt_SAI(1:BadAnt_nr) .eq. StAntID) .gt. 0) then
-                     If(Diagnostics) write(2,*) '*****Bad antenna:',STATION_ID,Ant_ID, StAntID
+            read(U_bk,*) DSet_nr, Group_Names(i_grp)
+            !write(2,*) DSet_nr, Group_Names(i_grp)
+            !Flush(2)
+            If(Diagnostics) Write(2,"(A,i0,A,A)") 'Group#',i_grp,' : ',trim(Group_names(i_grp))
+            Do i_dst=1,DSet_nr
+               !read(U_bk,"(A250)") line
+               !write(2,*) i_dst,'line',line
+               !Flush(2)
+               If(Data_structure.eq.1) Then ! , older v18 structure
+                  read(U_bk,*,IOSTAT=nxx) AntDataName, STATION1_ID, Ant_ID
+                  AntDataName=TRIM(Group_Names(i_grp))//'/'//TRIM(AntDataName)
+                  Call Station_IDconvert(STATION1_ID,Station_ID)
+                  STATION_ID=STATION_ID*10 + i_type
+               ElseIf(Data_structure.ge.2) Then
+                  read(U_bk,*,IOSTAT=nxx) AntDataName, STATION_ID, Ant_ID
+                  Read(U_bk,*,IOSTAT=nxx) LFRAnt_crdnts, powr,&
+                     DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, DIPOLE_CALIBRATION_DELAY
+                  DIPOLE_CALIBRATION_DELAY=DIPOLE_CALIBRATION_DELAY*1.D-9
+               EndIf
+               StAntID= STATION_ID * 100 + Ant_ID
+               !write(2,*) '!i_dst:',i_dst, trim(AntDataName), STATION_ID, Ant_ID, StAntID, powr
+               !Flush(2)
+               !If(STATION_ID .eq. 150) cycle  !  throuw out RS310  ****************************
+               If( COUNT(ExcludedStatID .eq. STATION_ID) .gt. 0) cycle
+               !write(2,*) 'Ant-Read:',i_dst,',"', TRIM(Group_Names(i_grp)), '", "', TRIM(AntDataName),'", ',&
+               !        STATION_ID, Ant_ID
+               i_eo=Mod(Ant_ID,2)
+               If( COUNT((SAI_PolFlp(1:PolFlp_nr)+i_eo) .eq. StAntID) .gt. 0) then
+                  If(Diagnostics) &
+                     write(2,*) '****Pole-Flip antenna:',STATION_ID,Ant_ID
+                  ! cycle
+                  Ant_ID=Ant_ID+1-2*i_eo
+                  StAntID= STATION_ID * 100 + Ant_ID
+               endif
+               !
+               If( COUNT(SAI_BadAnt(1:BadAnt_nr) .eq. StAntID) .gt. 0) then
+                  If(Diagnostics) write(2,*) '*****Bad antenna:',STATION_ID,Ant_ID, StAntID
+                  cycle
+               endif
+               !
+               Do I_ant=1,Ant_nr(i_chunk)
+                  If( (Ant_IDs(I_ant,i_chunk) .eq. Ant_ID) .and. (Ant_Stations(I_ant,i_chunk) .eq. STATION_ID) ) then
+                      If(Diagnostics) write(2,*) '*****Double Data',STATION_ID,Ant_ID
+                      goto 1  ! get next DSet
+                  endif
+               enddo
+               !
+               If(Data_structure.lt.3) Then
+                  Do while((i_file .gt. ir_file) .or. (i_grp .gt. ir_grp) .or. (i_dst .gt. ir_dst) )
+                     !Write(2,*) 'reading Filter data',i_file,i_grp,i_dst,ir_file,ir_grp,ir_dst, LFRAnt_crdnts
+                     !flush(unit=2)
+                     If(Data_structure.le.1) Then
+                        Read(U_flt,IOSTAT=nxx) ir_file,ir_grp,ir_dst, LFRAnt_crdnts, powr,&
+                           DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, DIPOLE_CALIBRATION_DELAY,nu_fltr
+                     Else
+                        Read(U_flt,IOSTAT=nxx) ir_file,ir_grp,ir_dst, powr, nu_fltr
+                     EndIf
+                     if(nxx.ne.0) Then  ! stop('EOF reached in directory')
+                        Write(2,*) '*** Reading issue with filter data file:',i_file,i_grp,i_dst,ir_file,ir_grp,ir_dst,&
+                           STATION_ID,Ant_ID, StAntID
+                        flush(unit=2)
+                        STOP 'filter data corrupted'
+                     EndIf
+                  enddo
+                  if(powr.lt.1.d-6) Then
+                     If(Diagnostics) write(2,*) '*****Bad antenna powr:',STATION_ID,Ant_ID, StAntID, powr
                      cycle
-                 endif
-                 !
-                 Do I_ant=1,Ant_nr(i_chunk)
-                     If( (Ant_IDs(I_ant,i_chunk) .eq. Ant_ID) .and. (Ant_Stations(I_ant,i_chunk) .eq. STATION_ID) ) then
-                         If(Diagnostics) write(2,*) '*****Double Data',STATION_ID,Ant_ID
-                         goto 1  ! get next DSet
-                     endif
-                 enddo
-                 !
-                 Do while((i_file .gt. ir_file) .or. (i_grp .gt. ir_grp) .or. (i_dst .gt. ir_dst) )
-                     !Write(2,*) 'reading Filter data',i_file,i_grp,i_dst,ir_file,ir_grp,ir_dst
-                     Read(U_flt) ir_file,ir_grp,ir_dst, LFRAnt_crdnts, powr,&
-                     DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, DIPOLE_CALIBRATION_DELAY,nu_fltr
-                 enddo
-                 !write(2,*) '!', StAntID,'LFRAnt_crdnts, powr',LFRAnt_crdnts, powr
-                 if(powr.lt.1.d-6) cycle
-                 If((i_file .ne. ir_file) .or. (i_grp .ne. ir_grp) .or. (i_dst .ne. ir_dst) ) then
+                  EndIf
+                  If((i_file .ne. ir_file) .or. (i_grp .ne. ir_grp) .or. (i_dst .ne. ir_dst) ) then
                      Write(2,*) '****Filter data not found',i_file,i_grp,i_dst, ir_file,ir_grp,ir_dst
                      cycle   ! get next DSet
-                 Endif
-                 !
-                 Call RelDist(SourceGuess,LFRAnt_crdnts,RDist)
-                 Ant_RawSourceDist(Ant_nr(i_chunk)+1,i_chunk)=RDist         ! units of samples
-                 If(WriteSimulation(2).gt.0) Then
-                     !write(2,*) 'RDist',RDist,AntNr_lw,Ant_nr(i_chunk)+1
-                     RDist=Ant_RawSourceDist(AntNr_lw,i_chunk)
-                 EndIf
-                 !RDist=0.
-                 !Get LOFAR Station calibrations = negative of delays
-                 Call Station_ID2Calib(STATION_ID,Ant_ID,StatAnt_Calib, Calibrated) ! StatAnt_Calib in units of samples
-                 If(CalibratedOnly .and. (.not. Calibrated) .and. Diagnostics) Then
+                  Endif
+               Else
+                  nu_fltr(:)=1.d0
+               EndIf
+               !write(2,*) '!Dataset: ',TRIM(AntDataName),StAntID,DATA_LENGTH, SAMPLE_NUMBER_first
+               !
+               Call RelDist(SourceGuess,LFRAnt_crdnts,RDist)
+               Ant_RawSourceDist(Ant_nr(i_chunk)+1,i_chunk)=RDist         ! units of samples
+               If(WriteSimulation(2).gt.0) Then
+                  !write(2,*) 'RDist',RDist,AntNr_lw,Ant_nr(i_chunk)+1
+                  RDist=Ant_RawSourceDist(AntNr_lw,i_chunk)
+               EndIf
+               !
+               !Get LOFAR Station calibrations = negative of delays
+               Call Station_ID2Calib(STATION_ID,Ant_ID,StatAnt_Calib, Calibrated) ! StatAnt_Calib in units of samples
+               If(.not. CalFilFound) CalibratedOnly=.false.
+               If(CalibratedOnly .and. (.not. Calibrated) .and. Diagnostics) Then
                   write(2,*) 'STATION_ID,Ant_ID was not calibrated',STATION_ID,Ant_ID,StatAnt_Calib
                   cycle
-                 EndIf
-                 !Write(2,*) '!',Calibrated,'calibration:', STATION_ID,Ant_ID,StatAnt_Calib, DIPOLE_CALIBRATION_DELAY/Sample
-                 !
-                 Powr_eo(i_eo,i_type)=Powr_eo(i_eo,i_type)+Powr
-                 NAnt_eo(i_eo,i_type)=NAnt_eo(i_eo,i_type)+1
-                 !
-                 !Absolute_TIME  ! should be the same for all
-                 !SAMPLE_NUMBER_first  ! Number of samples, after 'Absolute_TIME' for the first recording
-                 !IF(Ant_ID.ge.90 .and. Ant_ID.le.93)
-                 !write(2,*) '!StatAnt_Calibratio',StAntID, StAntID, &
-                 !          DIPOLE_CALIBRATION_DELAY/Sample, StatAnt_Calib, DIPOLE_CALIBRATION_DELAY/Sample + StatAnt_Calib
-                 !If(i_chunk.eq.1) Write(2,*) 'AntennaRead, timecorrection',StAntID, &
-                 !    DIPOLE_CALIBRATION_DELAY/Sample, StatAnt_Calib, DIPOLE_CALIBRATION_DELAY/Sample+StatAnt_Calib
-                 StatAnt_Calib=DIPOLE_CALIBRATION_DELAY/Sample + StatAnt_Calib  ! in units of samples
-                 T_Offset=RDist + StatAnt_Calib  ! in units of samples
-                 Sample_Offset = INT(T_Offset) ! in units of sample size
-                 SubSample_Offset = T_Offset - Sample_Offset ! in units of sample size
-                 Dset_offset=StartT_sam(i_chunk) + Sample_Offset - SAMPLE_NUMBER_first
-                 !write(2,*) 'StartT_sam(i_chunk),:',StartT_sam(i_chunk), Sample_Offset, SAMPLE_NUMBER_first
-                 !If(Ant_nr(1).eq.0) write(2,*) ', TimeOffset', T_Offset, Dset_Offset,DATA_LENGTH, Sample_Offset - SAMPLE_NUMBER_first
-                 If(Dset_offset .gt.DATA_LENGTH) then
-                     If(Diagnostics) write(2,*) '****DATA_LENGTH=',Dset_offset, ' greater than ',DATA_LENGTH
-                     cycle       ! get next DSet
-                 endif
-                 If(Dset_offset .lt.0) then
-                     If(Diagnostics) write(2,*) '****Dset_offset=',Dset_offset, ' less than zero'
-                     cycle       ! get next DSet
-                 endif
-                 !
-                 ! Retrieve a chunk of data
-                 DataReadError=0
-                 Call GetDataChunk(Group_Names(i_grp),DSet_Names(i_dst), Chunk, Dset_offset, Time_dim, DataReadErr=DataReadErr)
-                 If(DataReadErr.ne.0) then
+               EndIf
+               StatAnt_Calib=DIPOLE_CALIBRATION_DELAY/Sample + StatAnt_Calib  ! in units of samples
+               ! add timing offset
+               If(Absolute_TIME_ref.le.0) Absolute_TIME_ref=Absolute_TIME
+               !Write(2,*) '!Ant_read, calibration included:', STATION_ID,Ant_ID,StatAnt_Calib, DIPOLE_CALIBRATION_DELAY/Sample
+               !
+               Powr_eo(i_eo,i_type)=Powr_eo(i_eo,i_type)+Powr
+               NAnt_eo(i_eo,i_type)=NAnt_eo(i_eo,i_type)+1
+               !
+               T_Offset=RDist + StatAnt_Calib  ! in units of samples
+               Sample_Offset = INT(T_Offset) ! in units of sample size
+               SubSample_Offset = T_Offset - Sample_Offset ! in units of sample size
+               Dset_offset=StartT_sam(i_chunk) + &
+                     Sample_Offset - (SAMPLE_NUMBER_first + (Absolute_TIME-Absolute_TIME_ref)/sample)
+               !write(2,*) 'StartT_sam(i_chunk),:',Dset_offset, Sample_Offset, SAMPLE_NUMBER_first, Absolute_TIME
+               !If(Ant_nr(1).eq.0) write(2,*) ', TimeOffset', T_Offset, Dset_Offset,DATA_LENGTH, Sample_Offset - SAMPLE_NUMBER_first
+               If((Dset_offset+Time_dim) .gt.DATA_LENGTH) then
+                  If(Diagnostics) write(2,*) '****DATA_LENGTH=',Dset_offset+Time_dim, ' greater than ',DATA_LENGTH
+                  cycle       ! get next DSet
+               endif
+               If(Dset_offset .lt.0) then
+                  If(Diagnostics) write(2,*) '****Dset_offset=',Dset_offset, ' less than zero'
+                  cycle       ! get next DSet
+               endif
+               !
+               ! Retrieve a chunk of data
+               DataReadError=0
+               Call GetDataChunk(filename,AntDataName, Chunk, Dset_offset, Time_dim, DataReadErr=DataReadErr)
+               If(DataReadErr.ne.0) then
                   write(2,*) '************ error in data-read',DataReadErr,', file #=',i_file,', name=',filename
                   DataReadError=-1
                   write(*,*) 'error in data-read'
                   cycle
-                  !return
-                 endif
-                 !Call ListDataAtt(Group_Names(i_grp),DSet_Names(i_dst), Chunk, Dset_offset, Time_dim)
-                 ! write(2,*) '!Ant-Read, start zeros:', Ant_nr(i_chunk)
-                 !
-                  NZero=COUNT(Chunk.eq.0)
-                  !Ntwo=COUNT(Chunk.eq.2)
-                  N_one=COUNT(Chunk.eq.1)
-                  If(N_one*1.0/NZero .lt. .5) then
-                     If(Diagnostics) Write(2,"(I6,A,F7.4,A,2i8)") StAntID,' ****Ratio of twos/zeros in this chunk=',N_one*1.0/NZero
-                     ! This Dset has too many zeros.
-                     cycle       ! get next DSet
-                 endif
-                 !
-                 If( RunMode.eq.7 .or. RunMode.eq.24 .or. Runmode.eq.2) Then
-                     N_one=COUNT( Chunk(:).gt.2045 .or. Chunk(:).lt.-2045)  !! saturates at 2047
-                     !NZero=COUNT( Chunk(:).lt.-2020)  !! saturates at 2047
-                     If(N_one.gt.SaturatedSamplesMax) Then
-                        write(2,"(A,I4,', chunk#',I4,A,I4,', @')",ADVANCE='NO') &
-                              Statn_ID2Mnem(STATION_ID), Ant_ID, i_chunk, ' excluded, #Saturated Samples=',N_one
+               endif
+               !
+               NZero=COUNT(Chunk.eq.0)
+               !Ntwo=COUNT(Chunk.eq.2)
+               N_one=COUNT(Chunk.eq.1)
+               If(N_one*1.0/NZero .lt. .5) then
+                  If(Diagnostics) Write(2,"(I6,A,F7.4,A,2i8)") StAntID,' ****Ratio of twos/zeros in this chunk=',N_one*1.0/NZero
+                  ! This Dset has too many zeros.
+                  cycle       ! get next DSet
+               endif
+               !
+               If( RunMode.eq.7 .or. RunMode.eq.24 .or. Runmode.eq.2) Then
+                  N_one=COUNT( Chunk(:).gt.2045 .or. Chunk(:).lt.-2045)  !! saturates at 2047
+                  !NZero=COUNT( Chunk(:).lt.-2020)  !! saturates at 2047
+                  If(N_one.gt.SaturatedSamplesMax) Then
+                     write(2,"(A,I4,', chunk#',I4,A,I4,', @')",ADVANCE='NO') &
+                           Statn_ID2Mnem(STATION_ID), Ant_ID, i_chunk, ' excluded, #Saturated Samples=',N_one
+                     If(N_one.lt.10) then
+                        Do i_time=1,Time_dim
+                           If(Chunk(i_time).gt.2020 .or. Chunk(i_time).lt.-2020) Then
+                              Write(2,"(1x,I6,':',I5)",ADVANCE='NO') i_time, Chunk(i_time)
+                           EndIf
+                        EndDo
+                        Write(2,*) ' '
+                     Else
+                        Write(2,*) ' too many to list!'
+                     EndIf
+                     cycle
+                  Else
+                     If(N_one .ge. SaturatedSamplesMax/2) Then
+                        write(2,"(A,I4,', chunk#',I4,A,I3,', @')",ADVANCE='NO') &
+                              Statn_ID2Mnem(STATION_ID), Ant_ID, i_chunk, ' used with #Saturated Samples=',N_one
                         If(N_one.lt.10) then
                            Do i_time=1,Time_dim
                               If(Chunk(i_time).gt.2020 .or. Chunk(i_time).lt.-2020) Then
@@ -288,83 +366,44 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
                         Else
                            Write(2,*) ' too many to list!'
                         EndIf
-                        cycle
-                     Else
-                        If(N_one .ge. SaturatedSamplesMax/2) Then
-                           write(2,"(A,I4,', chunk#',I4,A,I3,', @')",ADVANCE='NO') &
-                                 Statn_ID2Mnem(STATION_ID), Ant_ID, i_chunk, ' used with #Saturated Samples=',N_one
-                           If(N_one.lt.10) then
-                              Do i_time=1,Time_dim
-                                 If(Chunk(i_time).gt.2020 .or. Chunk(i_time).lt.-2020) Then
-                                    Write(2,"(1x,I6,':',I5)",ADVANCE='NO') i_time, Chunk(i_time)
-                                 EndIf
-                              EndDo
-                              Write(2,*) ' '
-                           Else
-                              Write(2,*) ' too many to list!'
-                           EndIf
-                        EndIf
                      EndIf
-                 EndIf
-                 If(Diagnostics) Then
-                    ChMax=MaxVal(Chunk)
-                    ChMin=MinVal(Chunk)
-                    write(2,*) StAntID,' min & max=', ChMin, ChMax,', RDist=',RDist, &
-                        ', Calibr=', - DIPOLE_CALIBRATION_DELAY/Sample + StatAnt_Calib, &
-                        ', SampNrFrst=',SAMPLE_NUMBER_first,', norm=',sqrt(Powr)
-                 EndIf
-                 !
-                 Ant_nr(i_chunk)=Ant_nr(i_chunk)+1
-                 If(Ant_nr(i_chunk) .gt. (Ant_nrMax+HAnt_nrMax) ) then
-                     Write(2,*) '****Max nr of antennas exceeded@ file,grp,dst',i_file,i_grp,i_dst,'Ant_nr',Ant_nr(i_chunk)
-                     stop 'Antenna numbers exceeded'
-                 Endif
-                 !
-                 ! write(2,*) '!Ant-Read, Ant_nrMax:', Ant_nr(i_chunk)
-                 Ant_IDs(Ant_nr(i_chunk),i_chunk)=Ant_ID
-                 Ant_Stations(Ant_nr(i_chunk),i_chunk)=STATION_ID
-                 Ant_pos(:,Ant_nr(i_chunk),i_chunk)=LFRAnt_crdnts(:)
-                 !write(2,*) Ant_nr(i_chunk), ' ,position: ', LFRAnt_crdnts(:)
-                 !
-                 sgn=+1
-                 If(any(SignFlp_SAI(1:SgnFlp_nr) .eq. StAntID,1) ) sgn=-1 ! Take care of sign flips in I*2
-                 If(WriteSimulation(2).le.0) Then
-                    If(RunMode.eq.1) then
-                     RTime_s(:)=Chunk(:)*Hann(:)*sgn
-                    Else
-                     RTime_s(:)=Chunk(:)*Hann(:)*sgn*NormEvenOdd/sqrt(Powr) !  sqrt(power) level is normalized to 100.
-      If(STATION_ID.eq.-61) Then
-         X=0.
-         Do i=1,Time_dim
-            X=X+ 1.0*Chunk(i)*Chunk(i)! SUM(Chunk(:)*Chunk(:)), overflows, and thus nonsense
-         EndDo
-         X=2*X*(sgn*NormEvenOdd/sqrt(Powr))**2/100.
-         Av=MaxVal(Chunk) ! RTime_s)
-         Bv=Av-MinVal(Chunk)
-         Av=Av-Bv/2.
-         nu_i=27*(Time_dim/2)/100
-         nu_f=91*(Time_dim/2)/100
-         Call RFTransform_CF(RTime_s,Cnu_s)
-         !write(2,"(/A,2I6,G14.5,10(A,G14.5))") '!AntennaRead, power:',STATION_ID,Ant_ID,100.*X, &
-         write(2,"(A,2I4,G11.3,5(A,F6.1),i2,5(A,F6.1))") '!AntennaRead, power:',STATION_ID,Ant_ID,100.*X, & ! ', *Hann=',2*SUM(RTime_s(:)*RTime_s(:))/X,
-            ', no-filt(nu):', SUM(abs(Cnu_s(0:Time_dim/2))**2)*Time_dim/X, &
-            '% Freq_window:',SUM(abs(Cnu_s(nu_i:nu_f))**2)*Time_dim/X, '% Power(nu=0)=', abs(Cnu_s(0))**2*Time_dim/X, &
-            '% bias(t)=', Av, ', range(t)=', Bv, i_eo,', norm=', sqrt(Powr) ! , ', Ampl(nu=0)=', Real(Cnu_s(0))
-      EndIf
+                  EndIf
+               EndIf
+               If(Diagnostics) Then
+                 ChMax=MaxVal(Chunk)
+                 ChMin=MinVal(Chunk)
+                 write(2,*) StAntID,' min & max=', ChMin, ChMax,', RDist=',RDist, &
+                     ', Calibr=', - DIPOLE_CALIBRATION_DELAY/Sample + StatAnt_Calib, &
+                     ', SampNrFrst=',SAMPLE_NUMBER_first,', norm=',sqrt(Powr)
+               EndIf
+               !
+               Ant_nr(i_chunk)=Ant_nr(i_chunk)+1
+               If(Ant_nr(i_chunk) .gt. (Ant_nrMax+HAnt_nrMax) ) then
+                  Write(2,*) '****Max nr of antennas exceeded@ file,grp,dst',i_file,i_grp,i_dst,'Ant_nr',Ant_nr(i_chunk)
+                  stop 'Antenna numbers exceeded'
+               Endif
+               !
+               Ant_IDs(Ant_nr(i_chunk),i_chunk)=Ant_ID
+               Ant_Stations(Ant_nr(i_chunk),i_chunk)=STATION_ID
+               Ant_pos(:,Ant_nr(i_chunk),i_chunk)=LFRAnt_crdnts(:)
+               !write(2,*) '!Ant-Read, Ant_nrMax:', Ant_nr(i_chunk),Ant_IDs(1:Ant_nr(i_chunk),i_chunk)
+               !write(2,*) Ant_nr(i_chunk), ' ,position: ', LFRAnt_crdnts(:)
+               !
+               sgn=+1
+               If(any(SAI_SignFlp(1:SignFlp_nr) .eq. StAntID,1) ) sgn=-1 ! Take care of sign flips in I*2
+               If(WriteSimulation(2).le.0) Then
+                 If(RunMode.eq.1) then
+                  RTime_s(:)=Chunk(:)*Hann(:)*sgn
+                 Else
+                  RTime_s(:)=Chunk(:)*Hann(:)*sgn*NormEvenOdd/sqrt(Powr) !  sqrt(power) level is normalized to 100.
                     Endif
                  Else
                     RTime_s(WriteSimulation(1):WriteSimulation(1)+WriteSimulation(2))= &
                         Chunk(WriteSimulation(1):WriteSimulation(1)+WriteSimulation(2))*sgn*NormEvenOdd/sqrt(Powr) ! /Time_dim)
                  EndIf
                  !
-                 !SubSample_Offset=0.
-                 !nu_fltr(:)=1.
                  Call RFTransform_CF_Filt(RTime_s,nu_fltr,SubSample_Offset,Cnu_s)
                  !
-      If(STATION_ID.eq.-61) Then
-         write(2,"(A,8G14.5)") '!AntennaRead, filt(nu):', SUM(abs(Cnu_s(0:Time_dim/2))**2)*Time_dim/X
-         !write(2,"(A,8G14.5)") '!AntennaRead, nfilt(nu):', SUM(abs(Cnu_s(nu_i:nu_f))**2)*Time_dim
-      EndIf
                  !
                  If(i_type.eq.0) Then
                     LBA_nr(i_chunk)=LBA_nr(i_chunk)+1
@@ -398,8 +437,6 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
                     Call RFTransform_CF2CT(HCnu_s,CTime_Hspectr(1,HBA_nr(i_chunk),i_chunk) )
                     Call DAssignFFT()                      !>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
                     Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-!      If(STATION_ID.eq.1211) write(2,"(A,2I6,3G14.5)") '!AntennaRead, shifted(t):',STATION_ID,Ant_ID,  &
-!            SUM(abs(CTime_Hspectr(:,HBA_nr(i_chunk),i_chunk))**2)/2.
                     !
                     If(test) then  !   Just for testing: --------------------------
                         write(Ant_name,"(I6.6)") StAntID
@@ -520,13 +557,15 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
       Stop ' Normal end Simulation or SelectData'
    EndIf
    !
+   AntReadErr=0
    If(Ant_nr(i_chunk).le.6) then
       write(2,*) Ant_nr(i_chunk),' are too few active LBA-antennas for chunk starting at ',StartT_sam(i_chunk)
       write(*,*) Ant_nr(i_chunk),' are too few active LBA-antennas for chunk starting at ',StartT_sam(i_chunk)
       AntennaNrError=AntennaNrError+1
       If(AntennaNrError.gt.10) then
          write(2,*) 'AntennaNrError:',AntennaNrError
-         stop 'Too few antennas fo a while'
+         AntReadErr=1
+         !stop 'Too few antennas fo a while'
       Endif
    Else
       AntennaNrError=0
@@ -589,26 +628,64 @@ Subroutine AntennaRead(i_chunk,SourceGuess)
 End Subroutine AntennaRead
 ! ========================
 Subroutine AntennaCount(N_LAnt, N_LStat, N_HAnt, N_HStat)
-   use Chunk_AntInfo, only : ExcludedStatID, BadAnt_nr, BadAnt_SAI
-   use Chunk_AntInfo, only : Simulation, WriteSimulation
+!  A primer for finding the number of available antennas for this flash
+!  Performs a prelimenary read of data
+!  Data_Structure=0  Simulated data is used
+!  Data_Structure=1  RFI-mitigated data is taken using -v18 format
+!  Data_Structure=2  RFI-mitigated data is taken using -v26 format
+!  Data_Structure=3  No RFI-mitigated data is available
+   USE HDF5
+   USE ISO_C_BINDING
+   use Chunk_AntInfo, only : ExcludedStatID, BadAnt_nr, SAI_BadAnt, Data_structure
+   use Chunk_AntInfo, only : Simulation, WriteSimulation, Data_structure
+   use HDF5_LOFAR_Read, only : LOFAR_vers, Fields_max
    Implicit none
    Integer, intent(out) :: N_LAnt, N_LStat, N_HAnt, N_HStat
-   Integer :: i_file,i_grp,i_dst, nxx
+   Integer :: i_file,i_grp,i_dst, nxx, status
    Integer :: Group_nr, DSet_nr
    Integer :: Ant_ID, STATION_ID, Nant
    Integer :: Used_STATION_ID(0:50)
    Character(len=50) ::  txt
    Logical :: H_exists=.false.
-   Logical :: L_exists
-   Logical :: RdSimul=.false.
+   Logical :: L_exists, exists
    Real :: X
+   Data_structure=-1
    If((Simulation.eq."") .or. (WriteSimulation(2).gt.0)) Then  ! imaging on real data (="") or 'SelectData' (.gt.0) options
-      INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v18.dat', exist=L_exists)  ! in the main Fsash directory
-      If(L_exists) Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v18.dat')
-      INQUIRE(FILE = 'Book/HLOFAR_H5files_Structure-v18.dat', exist=H_exists)  ! in the main Fsash directory
-      If(H_exists) Open(unit=15,STATUS='old',ACTION='read', FILE = 'Book/HLOFAR_H5files_Structure-v18.dat')
+      CALL h5open_f(status)
+      INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v26.dat', exist=exists)  ! in the main Fsash directory
+      If(exists) Then
+         Data_structure=2
+         L_exists=.true.
+         Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v26.dat')
+      Else
+         INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v2x.dat', exist=exists)  ! in the main Fsash directory
+         If(exists) Then
+            Data_structure=3
+            L_exists=.true.
+            Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v2x.dat')
+         Else
+            INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v18.dat', exist=L_exists)  ! in the main Fsash directory
+            If(L_exists) Then
+               Data_structure=1
+               Open(unit=14,STATUS='old',ACTION='read', FILE = 'Book/LOFAR_H5files_Structure-v18.dat')
+            EndIf
+         EndIf
+      endIf
+      INQUIRE(FILE = 'Book/HLOFAR_H5files_Structure-v26.dat', exist=exists)  ! in the main Fsash directory
+      If(exists) Then
+         Data_structure=2
+         H_exists=.true.
+         Open(unit=15,STATUS='old',ACTION='read', FILE = 'Book/HLOFAR_H5files_Structure-v26.dat')
+      Else
+         INQUIRE(FILE = 'Book/HLOFAR_H5files_Structure-v18.dat', exist=H_exists)  ! in the main Fsash directory
+         If(H_exists) Then
+            Data_structure=1
+            Open(unit=15,STATUS='old',ACTION='read', FILE = 'Book/HLOFAR_H5files_Structure-v18.dat')
+         EndIf
+      endIf
+      !If((.not. L_exists) .and. (.not. H_exists)) Data_structure=3
    Else  ! simulation ne '' and width <0; run on simulation data
-      RdSimul=.true.
+      Data_structure=0
       INQUIRE(FILE = 'files/'//TRIM(Simulation)//'_Structure_LBA.dat', exist=L_exists)  ! in the main Fsash directory
       If(L_exists) Open(unit=14,STATUS='old',ACTION='read', FILE = 'files/'//TRIM(Simulation)//'_Structure_LBA.dat')
       !INQUIRE(FILE = 'files/'//TRIM(Simulation)//'_Structure_HBA.dat', exist=H_exists)  ! in the main Fsash directory
@@ -617,11 +694,15 @@ Subroutine AntennaCount(N_LAnt, N_LStat, N_HAnt, N_HStat)
    N_LAnt=0
    N_LStat=0
    Used_STATION_ID(0)=0
-   If(RdSimul) Then
+   N_HAnt=0
+   N_HStat=0
+   write(*,*) '!AntennaCount: Data_structure=',Data_structure
+   If(Data_structure.eq.0) Then
    ! Simulation is implemented for LBA only!!!
       Do i_file=1,130
          read(14,*,IOSTAT=nxx) STATION_ID, txt,  Nant ! , LOFAR_name(i_file)
          If(nxx.ne.0) exit
+         read(14,*,IOSTAT=nxx)  txt
          !LOFAR_number(i_file)=STATION_ID
          !inquire(FILE = 'files/'//TRIM(Simulation)//'_'//LOFAR_name(i_file)//'.udt', exist=UnformattedSimul)
          If( COUNT(ExcludedStatID .eq. STATION_ID) .gt. 0) cycle
@@ -630,21 +711,29 @@ Subroutine AntennaCount(N_LAnt, N_LStat, N_HAnt, N_HStat)
          N_LStat=N_LStat+1
          Used_STATION_ID(N_LStat) = STATION_ID
       EndDo
-      N_HAnt=0
-      N_HStat=0
       Close(Unit=14)
+   ElseIf((.not. L_exists) .and. (.not. H_exists)) Then
+      Data_structure=3
+      Call LOFARQuickData(N_LAnt, N_LStat, N_HAnt, N_HStat)  ! generate a bookkeeping file
    Else
       If(L_exists) Then
+         !write(2,*) '!AntennaCount, excluded stat:', ExcludedStatID
+         LOFAR_vers=1
          Do i_file=1,130 ! 10 !80
-            read(14,*,IOSTAT=nxx)  Group_nr, txt
+            If(Data_structure.ge.2) Then
+               Read(14,*,IOSTAT=nxx) Group_nr, txt, i_dst, LOFAR_vers
+            Else
+               read(14,*,IOSTAT=nxx) Group_nr, txt
+            EndIf
             If(nxx.ne.0) exit
             Do i_grp=1,Group_nr
                 read(14,*,IOSTAT=nxx) DSet_nr, txt
                 If(nxx.ne.0) exit
                 Do i_dst=1,DSet_nr
                     read(14,*) txt, STATION_ID, Ant_ID
+                    If(Data_structure.ge.2) read(14,*) txt ! basically: skip this record
                     !write(*,*) DSet_nr, Group_Names(i_grp), DSet_Names(i_dst), STATION_ID, Ant_ID
-                    !If(STATION_ID .eq. 150) cycle  !  throuw out RS310  ****************************
+                    !write(2,*) '!AntennaCount, L_stat:',Station_ID
                     If( COUNT(ExcludedStatID .eq. STATION_ID) .gt. 0) cycle
                     N_LAnt=N_LAnt+1
                     If( COUNT(Used_STATION_ID(0:N_LStat) .eq. STATION_ID) .gt. 0) cycle
@@ -656,8 +745,6 @@ Subroutine AntennaCount(N_LAnt, N_LStat, N_HAnt, N_HStat)
          Close(Unit=14)
       EndIf
       !
-      N_HAnt=0
-      N_HStat=0
       If(H_exists) Then
          Used_STATION_ID(0)=0
          Do i_file=1,130 ! 10 !80
@@ -683,6 +770,131 @@ Subroutine AntennaCount(N_LAnt, N_LStat, N_HAnt, N_HStat)
    Return
 End Subroutine AntennaCount
 ! ========================
+Subroutine LOFARQuickData(N_LAnt, N_LStat, N_HAnt, N_HStat)  ! light
+! Perform a quick read of data, skipping RFI-suppression and data normalization
+! Assume LBA data for LOFAR2
+   USE HDF5
+   USE ISO_C_BINDING
+   use constants, only : dp,sample
+   use HDF5_LOFAR_Read, only : LOFAR_vers, Fields_max, Fields_nr, Fields_names, FldAnt_max, FldAnt_nr, FldAnt_names
+   use datetime, only : time, fromEpoch, toString
+   Use StationMnemonics, only : Station_ID2Mnem
+   use HDF5_LOFAR_Read, only : ListGroups2
+   use Chunk_AntInfo, only : ExcludedStatID
+   Implicit none
+   Integer, intent(out) :: N_LAnt, N_LStat, N_HAnt, N_HStat
+   INTEGER(HID_T) :: File_id, dset_id ! handles
+!   Logical     :: closeData=.true.
+   Logical  :: exists, v2x_exists
+   Character(LEN=1)  :: LH
+   Character(len=5) :: LOFAR_Mnem
+   Character(len=6) :: Station_Mnem
+   Character(len=150) :: filename
+   Character(len=150) :: AntDataName
+   Character(len=150) :: FieldGroupName
+   Integer :: Used_STATION_ID(0:50)
+   Integer :: i_fil, i_field, i_antSt, hdferr, Station_ID, Ant_id, AntType, nxx, i_eo
+   Integer :: DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, FlashTime
+   Real(dp) :: LOFAR_DipoleCal, Powr, LFRAnt_crdnts(1:3), gain
+   Logical        :: ListAttAloud=.false., PrintAttList=.true., SetFlashTime=.true.
+   type(Time)  :: tTime
+   integer     :: iEpoch   ! Unix Epoch, displacement, in seconds, of time from the Local Epoch, that is 01. 01. 1970
+   logical     :: lTeeForm=.true. ! optional argumet; .true.: string with a T separator as in 2023-03-08T10:30:00; .false. (default): blank
+!   Logical     :: closeData=.false.
+   !
+   LH=' '
+   Used_STATION_ID(:)=0
+   INQUIRE(FILE = 'Book/directory.dat', exist=exists)  ! in the main Fsash directory
+   If(.not. exists) Then
+      Write(2,*) 'No LBA antennas, non existing file "', 'Book/directory.dat','"'
+      Return
+   EndIf
+   Open(Unit=20,STATUS='old',ACTION='READ',FILE='Book/directory.dat',FORM ="formatted")  ! main change is name ************************88
+   write(2,*) '============================= LBA ====================================='
+   INQUIRE(FILE = 'Book/LOFAR_H5files_Structure-v2x.dat', exist=v2x_exists)  ! in the main Fsash directory
+   ! Create a new V2x when old one does not exists, to prevent conflicts with simultaneously running jobs
+   If(.not.v2x_exists) Open(unit=14,STATUS='NEW',ACTION='WRITE', FILE = 'Book/LOFAR_H5files_Structure-v2x.dat')
+   Do i_fil=1, 140
+      read(20,"(A)",IOSTAT=nxx) filename
+      if(nxx.ne.0) exit  ! stop('EOF reached in directory')
+      INQUIRE(FILE = trim(filename), exist=exists)  ! Data file
+      If(exists) Then
+         write(2,*) 'Start working on i_file=',i_fil,' ,"',trim(filename), '"'
+      Else
+         write(2,*) 'Not existing: i_file=',i_fil,' ,"',trim(filename), '"'
+         flush(2)
+         cycle
+      EndIf
+      Call ListGroups2(filename, file_ID, hdferr)  ! >>>>>>>>>>>>>>>>>>>> opens HDF5 file & extracts group-structure for LOFAR 1 & 2
+      If(hdferr.ne.0) Then
+         write(2,*) '**** HDF5 cannot open file: "',trim(filename), '"'
+         !Call H5Fclose_f(file_ID, hdferr) ! close file !<<<<<<<<<<<<<<<<<<<<
+         !write(2,*) '! HDF5 close-file status: "',status, '"'
+         cycle
+      EndIf
+      !
+      If(.not.v2x_exists) write(14,"(i3,1x,3A,2I3)")  Fields_nr, '"',trim(filename),'" ' ,i_fil, LOFAR_vers
+      Do i_field=1,Fields_nr  !
+         write(2,*) 'Station: "', trim(Fields_names(i_field)), '", List Group structure and attributes'
+         FieldGroupName=Fields_names(i_field)
+         !
+         If(LOFAR_vers.eq.2) Then
+            !
+            ! Re-order X and Y dipoles
+            i_antSt=1
+            Do while(i_antSt .lt. FldAnt_nr(i_field)) !!! Ant_used(i_field)
+               i_eo=len_trim(FldAnt_names(i_field,i_antSt))
+               If(FldAnt_names(i_field,i_antSt)(i_eo:i_eo) .eq.'X') Then
+                  If(FldAnt_names(i_field,i_antSt)(1:i_eo-1) .eq. FldAnt_names(i_field,i_antSt+1)(1:i_eo-1)) Then
+                     AntDataName=FldAnt_names(i_field,i_antSt)
+                     FldAnt_names(i_field,i_antSt)=FldAnt_names(i_field,i_antSt+1)
+                     FldAnt_names(i_field,i_antSt+1)=AntDataName
+                     i_antSt=i_antSt+2
+                     cycle
+                  EndIf
+                  i_antSt=i_antSt+1
+               EndIf
+            EndDo
+         EndIf
+         !
+         If(.not.v2x_exists) write(14,"(i3,3A,I3)") FldAnt_nr(i_field), '  "', trim(FieldGroupName), '" ', i_field
+         Do i_antSt=1,FldAnt_nr(i_field) !!! Ant_used(i_field)
+            !If(i_antSt.eq.1) PrintAttList=.true.
+            !
+            Call Read_AuxillaryData(File_id, LOFAR_vers,PrintAttList, FieldGroupName, FldAnt_names(i_field,i_antSt), &
+               AntType,  STATION_ID,Ant_ID, AntDataName, LFRAnt_crdnts, &
+               DATA_LENGTH, LOFAR_DipoleCal, gain, SAMPLE_NUMBER_first, Absolute_TIME, dset_id)
+            CALL h5dclose_f(dset_id, hdferr)
+            !
+            PrintAttList=ListAttAloud
+            If(SetFlashTime) then
+               FlashTime=Absolute_TIME
+               SetFlashTime=.false.
+            Else
+               If(Absolute_TIME.ne.FlashTime) Then
+                  Write(2,*) '************ working with data files with different time-stamps: ', &
+                     toString(fromEpoch(Absolute_TIME), lTeeForm), ' and ',toString(fromEpoch(FlashTime), lTeeForm)
+               EndIf
+            EndIf
+            Powr=175. * gain * gain
+            Call Station_ID2Mnem(Station_ID,Station_Mnem, LOFAR_Mnem)                       ;
+            If(.not.v2x_exists) write(14,"(1x,3A,I8,I6,3A)") '"',trim(AntDataName),'" ',STATION_ID,Ant_ID,'  "',LOFAR_Mnem,'"'
+            If(.not.v2x_exists) Write(14,"(3F11.2,2x,F8.3,3I12,F10.3)") LFRAnt_crdnts, powr, &
+                  DATA_LENGTH, SAMPLE_NUMBER_first, Absolute_TIME, LOFAR_DipoleCal*1.e9
+            If( COUNT(ExcludedStatID .eq. STATION_ID) .gt. 0) cycle
+            N_LAnt=N_LAnt+1
+            If( COUNT(Used_STATION_ID(0:N_LStat) .eq. STATION_ID) .gt. 0) cycle
+            N_LStat=N_LStat+1
+            Used_STATION_ID(N_LStat) = STATION_ID
+         EndDo
+      EndDo
+      Call H5Fclose_f(file_ID, hdferr) ! close file !<<<<<<<<<<<<<<<<<<<<
+      Flush(unit=2)
+   Enddo
+   If(.not.v2x_exists) close(unit=14)
+   close(unit=20)
+   Return
+End Subroutine LOFARQuickData
 ! ========================
 Subroutine PlotSpectra(i_chunk)
    use constants, only : dp,sample

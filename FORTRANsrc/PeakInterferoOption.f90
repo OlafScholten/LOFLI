@@ -1,4 +1,5 @@
 !=========================
+!Module ATRID_Pars resides in 'InterferometryPars.f90'
 !Routines for the ATRID imager
 Module AReadPKI
 Contains
@@ -275,9 +276,9 @@ End Module AReadPKI
 !      Call AtridAuto(Chi2_Lim, Spread_Lim, BoxFineness_coarse, BoxSize_coarse, StartTrace_ms, TraceLength, BoxCenter, &
 Module ATRIDA
 Contains
-Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, StartTrace_ms, WindowTime_ms, BoxCenter, &
-         PeakStartChunk_ms, SourceTime_ms,  &
-         OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3, SourceStI, &
+Subroutine AtridAuto(StartTrace_ms, WindowTime_ms, &
+         BoxCenter, PeakStartChunk_ms, SourceTime_ms, OrignlSourcePos, OrignlPeakpos, PeakWidth,  &
+         Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3, Chi2M, Powr3, Powr5, SourceStI, &
          SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh)
    use constants, only : dp, sample_ms
    use DataConstants, only : PeakNr_dim, ChunkNr_dim, RunMode, Time_Dim
@@ -289,7 +290,7 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    use ThisSource, only : ChunkNr, SourcePos, PeakPos, Dual
    use ThisSource, only : PeakNr, PeakNrTotal, PeakChiSQ, TotPeakNr
    Use Interferom_Pars, only :  TIntens000
-   Use Interferom_Pars, only : ChainRun
+   Use Interferom_Pars, only : ChainRun, MakeCurtainPlot, MakeContourPlots
    Use Interferom_Pars, only :  N_Smth, N_fit, smooth, i_chunk, BoundingBox, TRIDFile
    Use Interferom_Pars, only : SumStrt, SumWindw, NrSlices, SliceLen
    Use Interferom_Pars, only :  SlicePnts, PulsePos, PulseWidth, MaxNrSlPnts
@@ -299,15 +300,18 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    Use Interferom_Pars, only : N_best, Grd_best, Int_best
    Use Interferom_Pars, only : StI, StI12, StQ, StU, StV, StI3, StU1, StV1, StU2, StV2, P_un, P_lin, P_circ, Chi2pDF
    Use Interferom_Pars, only : PolZen, PolAzi, PolMag, PoldOm, Stk_NEh  !  calculated in "PolTestCath", called from EI_PolGridDel when (Outpt.ge.1); (PolMag(k), PolZen(k), PolAzi(k), PoldOm(k), k=1,3)
+   use Interferom_Pars, only : Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse
+   use Interferom_Pars, only : NrCurtainSources
    use FFT, only : RFTransform_su,DAssignFFT, RFTransform_CF2CT
    use GLEplots, only : GLEplotControl
    use ThisSource, only : Alloc_ThisSource
-   use HDF5_LOFAR_Read, only : CloseDataFiles
+   use HDF5_DataRead, only : CloseDataFiles
    use CPU_timeUsage, only : CPU_usage
    !
    Implicit none
-   Real(dp), intent(inout) :: Chi2_Lim, IVol_Lim
-   Real(dp), intent(in) :: BoxFineness_coarse, BoxSize_coarse
+   !Real(dp), intent(in) :: Chi2_in, IVol_in
+   !Integer, intent(in) :: NrCurtainSources
+   !Real(dp), intent(in) :: BoxFineness_in, BoxSize_in
    Real(dp), intent(in) :: StartTrace_ms, WindowTime_ms ! in source time
    Integer :: TraceLength ! in samples
    Real(dp), intent(in) :: BoxCenter(1:3) ! in [m]
@@ -315,6 +319,7 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    real(dp), allocatable, intent(out) :: SourceTime_ms(:), SourceIntSpread(:), SourceIntVol(:)
    real(dp), allocatable, intent(out) :: Chi2(:), I3(:), SourceStI(:), SourceUn(:), SourceLin(:), SourceCirc(:)
    real(dp), allocatable, intent(out) :: SourcePolZen(:,:), SourcePolAzi(:,:), SourcePolMag(:,:), SourcePoldOm(:,:)
+   real(dp), allocatable, intent(out) :: Chi2M(:), Powr3(:), Powr5(:)
    Integer, allocatable, intent(out) :: PeakWidth(:)
    Complex, allocatable, intent(out) :: SourcesStk_NEh(:,:,:)
    Integer, allocatable, intent(out) :: OrignlPeakpos(:)
@@ -323,7 +328,7 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    integer :: j, k, nxx, DeadEnd=150, i_s1, i_s2 ! *** changed: [DeadEnd=50 to =150]  to accomodate longer IntfSmoothWin
    integer :: i_Peak, Sampl_shiftA, N_Smth_new !, N_slice_default
    Integer, parameter :: Nmin=5000
-   Integer :: ContourPlot, Npix(1:3,1:2), DataUnit,  N_minima       !  N_Int,
+   Integer :: ContourPlot, Npix(1:3,1:2), DataUnit,  N_minima, AntReadErr       !  N_Int,
    Real(dp) :: dpix(1:3), Spread_Grd, Spread_Dist, Spread_Aspect, GridVolume(1:3), StartTref_ms, TimeShft, ST_ms  ! Spread_SclLong,
    Logical :: SourceLabel_C(1:Nmin), verbose   ! , ListTable
    !Integer ::  SourcePos_C(1:Nmin), SourceWidth_C(1:Nmin)  !, SlicingPoints(0,3000)
@@ -356,9 +361,10 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    SumStrt=(Time_dim-SumWindw)/2  !offset from base of chunk
    CenLoc(1:3) = BoxCenter(1:3)
    Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-   Call AntennaRead(i_chunk, BoxCenter)
-   If(Simulation.eq."") CALL CloseDataFiles()    ! no more reading of antenna data
+   Call AntennaRead(i_chunk, BoxCenter, AntReadErr)
+   !If(Simulation.eq."") CALL CloseDataFiles()    ! no more reading of antenna data
    call DAssignFFT()                   !>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+   If(AntReadErr.ne.0) return
    !
    Call AntFieParGen()
    !
@@ -375,13 +381,14 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    PulsePos(0)=PulsePos(1)
    PulseWidth(0)=PulseWidth(1)
    ContourPlot=0
+   MakeContourPlots=.false.
    BoxSize=0.2
    BoxFineness=1.
    GridVolume(1:3)=BoxSize
    Call EI_run(GridVolume, BoxFineness)
-      write(2,*) 'dimensions for interferometry: ', SumWindw
+   !   write(2,*) 'dimensions for interferometry: ', SumWindw
    !Call OutputIntfPowrMxPos(i_chunk)  ! main one for analyzing slices
-      write(2,*) 'input for interferometry: ', SumStrt, SumWindw
+   !   write(2,*) 'input for interferometry: ', SumStrt, SumWindw
    !
    !
    !write(2,*) 'search window:', SumStrt,SumWindw, DeadEnd
@@ -404,22 +411,22 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    N_best=1000
    !N_slice_default=N_Smth
    !
-   Call GLEplotControl(SpecialCmnd='echo on')  ! to generate unit=10 with the proper name
+   !Call GLEplotControl(SpecialCmnd='echo on')  ! to generate unit=10 with the proper name
    !
    SlicePnts=.true.
    BoxSize=BoxSize_coarse
    BoxFineness=BoxFineness_coarse
    GridVolume(1:3)=BoxSize
-   GridVolume(3)=2*BoxSize
+   GridVolume(3)=2*BoxSize   ! 28 June 2026
    NrPixSmPowTr=PeakNr_dim
-   Call CPU_usage
+   !Call CPU_usage
    flush(unit=2)
    Call EI_run(GridVolume, BoxFineness)
    !
-   Write(2,"(A,3F6.2,A,3I3,A,3F6.1,A,F5.2,10(' -'))") 'Coarse-grid round finished on grd-D:' &
-         ,d_loc(1:3),', grd-#:',N_pix(1:3,2), ', Box size: p/m',N_pix(1:3,2)*d_loc(1:3),' m, Fineness=',BoxFineness
+   !Write(2,"(A,3F6.2,A,3I3,A,3F6.1,A,F5.2,10(' -'))") 'Coarse-grid round finished on grd-D:' &
+   !      ,d_loc(1:3),', grd-#:',N_pix(1:3,2), ', Box size: p/m',N_pix(1:3,2)*d_loc(1:3),' m, Fineness=',BoxFineness
    Allocate( PeakWidth(1:PeakNr_dim) )
-   Call CPU_usage
+   !Call CPU_usage
    !
    i_peak=0
    write(2,"(A,F7.3,A)") 'Selecting peaks with max I_12 larger than ', NoiseLevel, ' @ coarse imagecube'
@@ -445,6 +452,14 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    !If(PeakNrTotal.gt. 200) stop 'too many sources for my taste'
    Call CPU_usage
    flush(unit=2)
+      ContourPlot=1
+   If(PeakNrTotal.lt.NrCurtainSources .and. ChainRun.eq.0) Then
+      MakeContourPlots=.true.
+      MakeCurtainPlot =.true.
+   Else
+      MakeContourPlots=.false.
+      MakeCurtainPlot =.false.
+   EndIf
    Allocate( PeakStartChunk_ms(1:PeakNrTotal) )
    Allocate( OrignlSourcePos(1:3,1:PeakNrTotal), SourceIntensity(1:PeakNrTotal) )
    Allocate( SourceTime_ms(1:PeakNrTotal), Chi2(1:PeakNrTotal), I3(1:PeakNrTotal) )
@@ -452,6 +467,7 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
             SourcePoldOm(1:3,1:PeakNrTotal), SourceUn(1:PeakNrTotal), SourceLin(1:PeakNrTotal), SourceCirc(1:PeakNrTotal) )
    Allocate( OrignlPeakpos(1:PeakNrTotal), SourceStI(1:PeakNrTotal) ) !, SrcQual(1:10,1:PeakNrTotal) )
    Allocate( SourcesStk_NEh(1:3,1:3,1:PeakNrTotal), SourceIntSpread(1:PeakNrTotal), SourceIntVol(1:PeakNrTotal) )
+   Allocate( Chi2M(1:PeakNrTotal), Powr3(1:PeakNrTotal), Powr5(1:PeakNrTotal) )
    !
    Do i_Peak=1,PeakNrTotal
       OrignlSourcePos(1:3,i_Peak) = BoxCenter(1:3)
@@ -466,8 +482,8 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
          PeakStartChunk_ms(i_peak)+PeakPos(i_Peak)*sample_ms-TimeBase,'[ms], at (N,E,h)=(',SourcePos(:,i_Peak)/1000.,') [km]'
       !
       Call RefinementStep(BoxSize_coarse, BoxFineness_coarse, NoiseLevel, PeakNrTotal, PeakStartChunk_ms, i_Peak, Peakpos, &
-         SourcePos, SourceIntensity, SourceTime_ms, SourceIntSpread, SourceIntVol, Chi2, I3, &
-         SourceStI, SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh)
+         SourcePos, SourceIntensity, SourceTime_ms, SourceIntSpread, SourceIntVol, Chi2, I3, Chi2M, Powr3, Powr5, SourceStI, &
+         SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh, ContourPlot)
       !
       Write(2,*) 'Peak#',i_peak,  'finalized ================================================'
       Flush(unit=2)
@@ -476,11 +492,10 @@ Subroutine AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, Sta
    EndDo
 
 End Subroutine AtridAuto
-End Module ATRIDA
 !====================================================================
 Subroutine RefinementStep(BoxSize_coarse, BoxFineness_coarse, NoiseLevel, PeakNrTotal, PeakStartChunk_ms, i_Peak, Peakpos, &
-   SourcePos, SourceIntensity, SourceTime_ms, SourceIntSpread, SourceIntVol, Chi2, I3, &
-   SourceStI, SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh)
+   SourcePos, SourceIntensity, SourceTime_ms, SourceIntSpread, SourceIntVol, Chi2, I3, Chi2M, Powr3, Powr5, SourceStI, &
+   SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh, ContourPlot)
    use constants, only : dp, sample_ms
    !use DataConstants, only : DataFolder, OutFileLabel, Time_dim
    !use GLEplots, only : GLEplotControl
@@ -489,34 +504,33 @@ Subroutine RefinementStep(BoxSize_coarse, BoxFineness_coarse, NoiseLevel, PeakNr
    Use Interferom_Pars, only : N_best, Grd_best, Int_best
    Use Interferom_Pars, only : StI, StI12, StQ, StU, StV, StI3, StU1, StV1, StU2, StV2, P_un, P_lin, P_circ, Chi2pDF
    Use Interferom_Pars, only : PolZen, PolAzi, PolMag, PoldOm, Stk_NEh  !  calculated in "PolTestCath", called from EI_PolGridDel when (Outpt.ge.1); (PolMag(k), PolZen(k), PolAzi(k), PoldOm(k), k=1,3)
-   Use Interferom_Pars, only : ChainRun
+   Use Interferom_Pars, only : ChainRun, MakeCurtainPlot, MakeContourPlots
+   Use Interferom_Pars, only : Power3, Power5, Chi2Mean ! calculated in EI_PolGridDel, through GLEscript_EFieldCurtain
    Implicit none
-   Integer, intent(in) :: PeakNrTotal,  Peakpos(1:PeakNrTotal)
+   Integer, intent(in) :: PeakNrTotal,  Peakpos(1:PeakNrTotal), ContourPlot
    Real(dp), intent(in) :: BoxSize_coarse, BoxFineness_coarse, NoiseLevel
    Real(dp), intent(in) :: PeakStartChunk_ms(1:PeakNrTotal)
    Real(dp), intent(out) :: SourcePos(1:3,1:PeakNrTotal), Chi2(1:PeakNrTotal), SourceIntensity(1:PeakNrTotal), &
       SourceIntSpread(1:PeakNrTotal), SourceIntVol(1:PeakNrTotal), I3(1:PeakNrTotal), SourceStI(1:PeakNrTotal), &
       SourceTime_ms(1:PeakNrTotal), SourceUn(1:PeakNrTotal), SourceLin(1:PeakNrTotal), SourceCirc(1:PeakNrTotal), &
       SourcePolMag(1:3,1:PeakNrTotal), SourcePolZen(1:3,1:PeakNrTotal), SourcePolAzi(1:3,1:PeakNrTotal), &
-      SourcePoldOm(1:3,1:PeakNrTotal)
+      SourcePoldOm(1:3,1:PeakNrTotal), Chi2M(1:PeakNrTotal), Powr3(1:PeakNrTotal), Powr5(1:PeakNrTotal)
    Complex, intent(out) :: SourcesStk_NEh(1:3,1:3,1:PeakNrTotal)
-   Integer :: ContourPlot, i_peak, Npix(1:3,1:2), N_Int
+   Integer :: i_peak, Npix(1:3,1:2), N_Int
    Real(dp) :: dpix(1:3), Spread_Grd, Spread_Dist, Spread_SclLong, Spread_Aspect, Spread_IntVol
    !Integer ::    !, k, Sam_peak, DataUnit, DataUnitp, Width_max, keep
    Logical :: verbose   ! , ListTable
    Real(dp) :: Boxsize, BoxFineness   !
-    Real(dp), external :: tShift_ms   !
+   Real(dp), external :: tShift_ms   !
   !
       BoxSize=(10.+BoxSize_coarse/3.)/2.
       BoxFineness=BoxFineness_coarse/3.
       If(PeakNrTotal.lt.15 .and. ChainRun.eq.0) Then
-         ContourPlot=1
-         !verbose=.true.
          verbose=.false.
       Else
-         ContourPlot=0
          verbose=.false.
       EndIf
+      !If(ContourPlot.le.0) MakeCurtainPlot=.false.
       Call ATRID_Run(PeakStartChunk_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix, ContourPlot )
       write(2,"('Peak#',I4, ', Intensity=',F11.5, ', (N,E,h)=',3F11.5,'[km], diffs:', 3F8.3,'[m]')") i_peak, &
          MaxSmPow(1), MaxSmPowLoc(1:3,1)/1000., MaxSmPowLoc(1:3,1)-SourcePos(1:3,i_Peak)
@@ -549,6 +563,11 @@ Subroutine RefinementStep(BoxSize_coarse, BoxFineness_coarse, NoiseLevel, PeakNr
       ! prepare & produce curtain plot
       ! Calculate polarization observables at interpolated position
       Call PeakCurtain(i_Peak, ContourPlot)
+      If(ContourPlot.gt.0) Then
+         Powr3(i_Peak) = Power3
+         Powr5(i_Peak) = Power5
+         Chi2M(i_Peak) = Chi2Mean
+      EndIf
 !      SrcQual(6,i_Peak)=NINT(Chi2pDF*10.)
       Chi2(i_Peak) = Chi2pDF
       I3(i_Peak) = StI3/StI
@@ -562,8 +581,9 @@ Subroutine RefinementStep(BoxSize_coarse, BoxFineness_coarse, NoiseLevel, PeakNr
       SourcePoldOm(1:3,i_Peak) = PoldOm(1:3)      !
       SourcesStk_NEh(1:3,1:3,i_Peak) = Stk_NEh(1:3,1:3)
 End Subroutine RefinementStep
+End Module ATRIDA
 !=================================
-Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) !CurtainHalfWidth
+Subroutine ATRID_Option() ! Chi2_in, IVol_in, BoxFineness_in, BoxSize_in) !CurtainHalfWidth
 !   Adaptive TRI-D (ATRI-D) imaging of peaks found by the impulsive (or the TRI-D) imager
 !
 !   Procedural steps:
@@ -581,7 +601,7 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
    use ThisSource, only : ChunkNr, SourcePos, PeakPos, Dual
    use ThisSource, only : PeakNr, PeakNrTotal, PeakChiSQ
    Use Interferom_Pars, only :  TIntens000
-   Use Interferom_Pars, only : ChainRun, CenLoc
+   Use Interferom_Pars, only : ChainRun, CenLoc, MakeCurtainPlot, MakeContourPlots
    Use Interferom_Pars, only :  N_Smth, N_fit, smooth, i_chunk, BoundingBox, TRIDFile
    Use Interferom_Pars, only : IntFer_ant,  Nr_IntferCh ! the latter gives # per chunk
    use Interferom_Pars, only : Alloc_EInterfCalib_Pars
@@ -589,55 +609,56 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
    Use Interferom_Pars, only : N_best, Grd_best, Int_best
    Use Interferom_Pars, only : StI, StI12, StQ, StU, StV, StI3, StU1, StV1, StU2, StV2, P_un, P_lin, P_circ, Chi2pDF
    Use Interferom_Pars, only : PolZen, PolAzi, PolMag, PoldOm, Stk_NEh  !  calculated in "PolTestCath", called from EI_PolGridDel when (Outpt.ge.1); (PolMag(k), PolZen(k), PolAzi(k), PoldOm(k), k=1,3)
-   !use StationMnemonics, only : Statn_ID2Mnem !
+   use Interferom_Pars, only : Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse
+   use Interferom_Pars, only : NrCurtainSources
    use FFT, only : RFTransform_su,DAssignFFT, RFTransform_CF2CT
    use GLEplots, only : GLEplotControl
    use AReadPKI, only : ReadFlashImageDat
-   use ATRIDA, only : AtridAuto
+   use ATRIDA, only : AtridAuto, RefinementStep
    use CPU_timeUsage, only : CPU_usage
    !
    Implicit none
-   Real(dp), intent(inout) :: Chi2_Lim, IVol_Lim
-   Real(dp), intent(in) :: BoxFineness_coarse, BoxSize_coarse
+   !Real(dp), intent(in) :: Chi2_in, IVol_in
+   !Real(dp), intent(in) :: BoxFineness_in, BoxSize_in
    !
    Real(dp) :: SourceGuess(3,N_Chunk_max), StartTrace_ms, BoxCenter(1:3), WindowTime_ms
    integer :: j, k, nxx ! i,
-   integer :: i_Peak, Sampl_shiftA, N_Smth_new !, N_slice_default
+   integer :: i_Peak, Sampl_shiftA, N_Smth_new, N_Smth_input !, N_slice_default
    Integer :: Npix(1:3,1:2), N_Int, DataUnit, N_minima
    Real(dp) :: MinSrcDist, dpix(1:3)
    real(dp), allocatable :: OrignlSourcePos(:,:), SourceIntensity(:), PeakStartChunk_ms(:)
    real(dp), allocatable :: SourceTime_ms(:), SourceIntSpread(:), SourceIntVol(:) !, MovingSys(:,:)
    real(dp), allocatable :: Chi2(:), I3(:), SourceStI(:), SourceUn(:), SourceLin(:), SourceCirc(:)
    real(dp), allocatable :: SourcePolZen(:,:), SourcePolAzi(:,:), SourcePolMag(:,:), SourcePoldOm(:,:)
+   real(dp), allocatable :: Chi2M(:), Powr3(:), Powr5(:)
    Integer, allocatable :: PeakWidth(:)
    Integer, allocatable :: OrignlPeakpos(:) !, SrcQual(:,:)
    Complex, allocatable :: SourcesStk_NEh(:,:,:)
    Logical :: SourceLabel_C(0:20), verbose   ! , ListTable
    Integer ::  ContourPlot, SourcePos_C(0:20), SourceWidth_C(0:20), Nmin
    Character(len=180):: Message
-   Real(dp) :: time, x_plot, y_plot, z_plot, Cnst, BoxSize, BoxFineness, Chi2Mean, Chi2Var
+   Real(dp) :: time, x_plot, y_plot, z_plot, Cnst, BoxSize, BoxFineness, Chi2Var
    Real(dp) :: Spread_Grd, Spread_Dist, Spread_SclLong, Spread_Aspect, Spread_IntVol
    Real(dp), external :: tShift_ms   !
    !
-   !Call GetNonZeroLine(Message)
-   !Read(Message,*,iostat=nxx) Chi2_Lim, Spread_Lim, BoxFineness_coarse, BoxSize_coarse !, Track ! StartTime_ms
-   !If(nxx.ne.0) Then
-   !   Write(2,*) 'Read: "', Trim(Message),'" but expected:'
-   !   write(2,*) 'Extra input parameters, Chi2_Lim=', Chi2_Lim, ', Spread_Lim=', Spread_Lim, &
-   !      ', BoxFineness_coarse=', BoxFineness_coarse, ', BoxSize_coarse=',BoxSize_coarse,'[m], cubic.'
-   !   stop 'reading error'
-   !EndIf
-   write(2,"(A,F5.2, A,F6.1, A, F5.2, A,f5.1,A)") 'Extra input parameters, Chi2_Lim=', Chi2_Lim, &
+   !Chi2_Lim=Chi2_in
+   !IVol_Lim=IVol_in
+   !BoxFineness_coarse=BoxFineness_in
+   !BoxSize_coarse= BoxSize_in
+   !NrCurtainSources=40
+   !
+   write(2,"(A,F5.2, A,F6.1, A, F5.2, A,f5.1,A)") 'ATRI-D specific input parameters, Chi2_Lim=', Chi2_Lim, &
          ', IVol_Lim=', IVol_Lim, &
-         ', BoxFineness_coarse=', BoxFineness_coarse, ', BoxSize_coarse=',BoxSize_coarse,'[m], cubic.'
+         ', BoxFineness_coarse=', BoxFineness_coarse, ', BoxSize_coarse=',BoxSize_coarse,'[m]'
    !
    Dual=.true.
    TRIDFile=.false.  !  do not produce files when running the trid imager
    Call ReadFlashImageDat( PeakStartChunk_ms, PeakWidth, StartTrace_ms, BoxCenter, WindowTime_ms)
+   N_Smth_input=N_Smth
    If(WindowTime_ms.gt. 0.) Then ! run in Auto-Atrid mode
-      Call AtridAuto(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse, StartTrace_ms, WindowTime_ms, BoxCenter, &
-         PeakStartChunk_ms, SourceTime_ms,  &
-         OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3, SourceStI, &
+      Call AtridAuto(StartTrace_ms, WindowTime_ms, &
+         BoxCenter, PeakStartChunk_ms, SourceTime_ms,  OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, &
+         SourceIntensity, SourceIntSpread, SourceIntVol, I3, Chi2M, Powr3, Powr5, SourceStI, &
          SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh)
       goto 9
    EndIf
@@ -661,6 +682,18 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
    write(2,*) 'Starting source analysis for',PeakNrTotal,' sources'
    Call CPU_usage
    flush(unit=2)
+   ContourPlot=1
+   If(PeakNrTotal.lt.NrCurtainSources ) Then
+      MakeContourPlots=.true.
+    !  MakeContourPlots=.false.
+      MakeCurtainPlot =.true.
+   Else
+      MakeContourPlots=.false.
+      MakeCurtainPlot =.false.
+   EndIf
+   Allocate( Chi2M(1:PeakNrTotal), Powr3(1:PeakNrTotal), Powr5(1:PeakNrTotal) )
+   verbose=.false.
+   !verbose=.true.
    Do i_Peak=1,PeakNrTotal
 !      SrcQual(10,i_Peak)=0
 !      SrcQual(5,i_Peak) =0
@@ -676,10 +709,9 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
       !dpix(1:3) = (/ 4.d0, 3.d0, 6.d0 /)
       !Npix(1:3,2)=(/ 0, 0, 0 /)
       !Npix(1:3,1)=-Npix(1:3,2)
-      ContourPlot=0
       BoxSize=0.2
       BoxFineness=1.
-      Call ATRID_Run(PeakStartChunk_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix, ContourPlot )
+      Call ATRID_Run(PeakStartChunk_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix, 0*ContourPlot )
       !
       !
       !write(2,*) 'TIntens000(1:2*N_smth+1)', TIntens000(1:2*N_smth+1)
@@ -694,19 +726,14 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
       !
       BoxSize=BoxSize_coarse
       BoxFineness=BoxFineness_coarse
-      If(PeakNrTotal.lt.15 ) Then
-         ContourPlot=-1
-         !verbose=.true.
-         verbose=.false.
-      Else
-         ContourPlot=0
-         verbose=.false.
-      EndIf
-      Call ATRID_Run(PeakStartChunk_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix, ContourPlot )
+   Call CPU_usage('!before run')
+      Call ATRID_Run(PeakStartChunk_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix, -ContourPlot )
+   Call CPU_usage('!after run')
       write(2,"('Peak#',I4, ', Intensity=',F11.5, ', (N,E,h)=',3F11.5,'[km], diffs:', 3F8.3,'[m]')") i_peak, &
          MaxSmPow(1), MaxSmPowLoc(1:3,1)/1000., MaxSmPowLoc(1:3,1)-SourcePos(1:3,i_Peak)
       Call IntensitySpread(Grd_best(1,1,1), Int_best(1,1), dpix, N_best, N_Int, Npix, BoxFineness, &
          Spread_Grd, Spread_Dist, Spread_SclLong, Spread_Aspect, Spread_IntVol, verbose)
+   !Call CPU_usage('!after spread')
          !
       SourcePos(1:3,i_Peak)=MaxSmPowLoc(1:3,1)
       If(abs(MaxSmPow(1)) .lt. NoiseLevel) Then ! otherwise border case
@@ -718,9 +745,10 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
             ,dpix(1:3),'m , grd-N:',Npix(1:3,2), ', Box size: p/m',Npix(1:3,2)*dpix(1:3),' m, Fineness=',BoxFineness
       !write(2,*) MaxSmPow(1),' ; ', MaxSmPowLoc(1:3,1)
       !
+   !Call CPU_usage('!Before refinement')
       Call RefinementStep(BoxSize_coarse, BoxFineness_coarse, NoiseLevel, PeakNrTotal, PeakStartChunk_ms, i_Peak, Peakpos, &
-         SourcePos, SourceIntensity, SourceTime_ms, SourceIntSpread, SourceIntVol, Chi2, I3, &
-         SourceStI, SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh)
+         SourcePos, SourceIntensity, SourceTime_ms, SourceIntSpread, SourceIntVol, Chi2, I3, Chi2M, Powr3, Powr5, SourceStI,  &
+         SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, SourcesStk_NEh, ContourPlot)
       !
       Write(2,*) 'Peak#',i_peak,  'finalized ================================================'
       Flush(unit=2)
@@ -733,8 +761,9 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
    Call CPU_usage
    MinSrcDist=BoxSize_coarse
    Call OutputPkInterfer(PeakNrTotal, Chi2_Lim, IVol_Lim, MinSrcDist, NoiseLevel, TimeBase, PeakStartChunk_ms, SourceTime_ms, &
-         Peakpos, SourcePos,OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3,&
-         SourceStI, SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm,  SourcesStk_NEh )
+      Peakpos, SourcePos,OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3, &
+      Chi2M, Powr3, Powr5, SourceStI, SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm, &
+      SourcesStk_NEh )
    !
    Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'Interferometer*.z')
    !Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'IntfSpecPowMx_d.dat')
@@ -743,17 +772,19 @@ Subroutine ATRID_Option(Chi2_Lim, IVol_Lim, BoxFineness_coarse, BoxSize_coarse) 
    !
    Call GLEplotControl( Submit=.true.)
    !
-   If(ChainRun.ne.0) Call ChainRuns(CenLoc, WindowTime_ms)
+   If(ChainRun.ne.0) Then
+      N_Smth=N_Smth_input
+      Call ChainRuns(BoxCenter, WindowTime_ms)
+   EndIf
+   !
    Return
-   !
    !====================================================================
-   !
 End Subroutine ATRID_Option
 !-----------------------------------------
 Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLevel, TimeBase, &
          PeakStartChunk_ms, SourceTime_ms, Peakpos, SourcePos, &
-         OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3, SourceStI, &
-         SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm,  Stk_NEh )
+         OrignlSourcePos, OrignlPeakpos, PeakWidth, Chi2, SourceIntensity, SourceIntSpread, SourceIntVol, I3, Chi2M,Powr3,Powr5,&
+         SourceStI, SourceUn, SourceLin, SourceCirc, SourcePolMag, SourcePolZen, SourcePolAzi, SourcePoldOm,  Stk_NEh )
    use constants, only : dp, pi, sample_ms
    use DataConstants, only : DataFolder, OutFileLabel, FlashName, Time_dim
    use GLEplots, only : GLEplotControl
@@ -763,7 +794,7 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
    Real(dp), intent(inout) :: SourceIntVol(1:PeakNrTotal), Chi2(1:PeakNrTotal) ! to be able to put a cap on the large values
    Real(dp), intent(in) :: MinSrcDist, NoiseLevel, TimeBase, PeakStartChunk_ms(1:PeakNrTotal), SourceTime_ms(1:PeakNrTotal), &
       SourcePos(1:3,1:PeakNrTotal), SourceIntensity(1:PeakNrTotal), SourceIntSpread(1:PeakNrTotal), &
-      I3(1:PeakNrTotal), SourceStI(1:PeakNrTotal), &
+      I3(1:PeakNrTotal), Chi2M(1:PeakNrTotal), Powr3(1:PeakNrTotal), Powr5(1:PeakNrTotal), SourceStI(1:PeakNrTotal), &
       SourceUn(1:PeakNrTotal), SourceLin(1:PeakNrTotal), SourceCirc(1:PeakNrTotal), &
       SourcePolMag(1:3,1:PeakNrTotal), SourcePolZen(1:3,1:PeakNrTotal), SourcePolAzi(1:3,1:PeakNrTotal), &
       SourcePoldOm(1:3,1:PeakNrTotal), OrignlSourcePos(1:3,1:PeakNrTotal)
@@ -875,9 +906,9 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
    OPEN(UNIT=DataUnit,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'ATRID.csv') ! comma separated value
    Write(DataUnit,*) TimeBase
 !  #, Source t[ms] ;    North      East        h [km]   Width  Chi^2    St_I/20     I_3%   P_un, P_lin, P_circ%  Zen , azi    ;  Stk_NEh (N,N) (N,E) (N,h) (E,E) (E,h) (h,h)
-   Write(DataUnit,"(A,T25,A,T36,A,T48,A,T57,A, T64,A,T72,A,T81,A,T93,A,  T100,A , T122,A,   T134,A,T301,A, T317, A)") &
-      '!  #, Source t[ms] ;', 'North','East', 'h [km]','Width','Chi^2','IntVol','St_I/20',  'I_3%','P_un, P_lin, P_circ%', &
-      'Zen , azi ',' ;  Stk_NEh (N,N) (N,E) (N,h) (E,E) (E,h) (h,h)','I12/W'
+   Write(DataUnit,"(A,T25,A,T36,A,T48,A,T57,A, T64,A,T72,A,T81,A,T93,A,  T100,A , T122,A,   T134,A,T301,A, T316, A)") &
+      '!26.5 #, Src-t[ms],', 'North,','East,','h [km],','Width,','Chi^2,','IntVol,','St_I/20,','I_3%,','P_un, P_lin, P_circ%,', &
+      'Zen , azi, ',' ;  Stk_NEh (N,N) (N,E) (N,h) (E,E) (E,h) (h,h)','I12/W,',' Xav^2, Pwr3, PWr5'
    !
    !write(2,"('!',I5,A,A)") PeakNrTotal,', t_src [ms] ,    north=y ,   east=x , height[km], Width, I_12/W ISprd  IVol ',&
    !   ' Chi^2,   I3%  P_un,P_lin,P_circ; Diffs (samples, [m]) ; St_I/20,       Zen, Azi  , t_ref'
@@ -885,7 +916,7 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
    Do i_Peak=1,PeakNrTotal
       If(modulo(i_peak,25).eq.1) Then
          write(2,"(A,A)") '!  ###, t_src [ms] ,    north   ,   east   , height[km], Width, I_12/W ISprd  IVol ',&
-            ' Chi^2,   I3%  P_un,P_lin,P_circ; Diffs (samples, [m]) ; St_I/20,       Zen, Azi  , t_ref'
+            ' Chi^2, Xav^2, Pwr3, PWr5,   I3%  P_un,P_lin,P_circ; Diffs (samples, [m]) ; St_I/20,       Zen, Azi  , t_ref'
       EndIf
       !
       If(DeSelect(i_Peak)) Then
@@ -912,14 +943,14 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
             !flush(unit=2)
             If(k .lt. i_Peak) Then
                If(Message .eq. '') Then
-                  Message='Similar position as source #'//txt2
+                  Message='Similar time as source #'//txt2
                Else
                   Message=TRIM(message)//','//txt2  ! give numbers of all previous peaks in the list
                EndIf
             EndIf
-            If( ABS(PeakWidth(i_Peak)-PeakWidth(k)).lt. 20) Then ! Similar position and width; check chi^2
+            If( (ABS(PeakWidth(i_Peak)-PeakWidth(k)).lt. 20) .and. (.not. DeSelect(k))) Then ! Similar position and width; check chi^2
                StI=sqrt( sum((SourcePos(1:3,i_Peak)-SourcePos(1:3,k))**2 ) ) ! just a dummy
-               If(Chi2(i_Peak) .gt. Chi2(k) .and. StI.lt.MinSrcDist ) Then  ! Disqualify this source
+               If((Chi2(i_Peak) .gt. Chi2(k)) .and. (StI.lt.MinSrcDist )) Then  ! Disqualify this source
                   Write(txt3,"(F8.2)") StI
                   Message='Disqualify; Similar position & width as source #'//txt2//', rel.dist='//txt3//'m, but worse chi^2'
                   txd='!'
@@ -945,9 +976,11 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
          keep=keep+1
       EndIf
       !
-      write(2,"(A,I4, ', ',F11.6,', ',3F11.5,', ',I4, ', ',F8.1,2F6.1,F6.2,', ',4F6.1, I3, 3F8.3 ,1pg12.4, 0p2f7.2, F11.6)") txt, &
-         i_peak, SourceTime_ms(i_Peak), SourcePos(1:3,i_Peak)/1000.,  PeakWidth(i_Peak), &
+      write(2,"(A,I4, ', ',F11.6,', ',3F11.5,', ',I4, ', ',F8.1,2F6.1,F6.2,F7.2,2F6.1, &
+            ', ',4F6.1, I3, 3F8.3 ,1pg12.4, 0p2f7.2, F11.6)") &
+         txt, i_peak, SourceTime_ms(i_Peak), SourcePos(1:3,i_Peak)/1000.,  PeakWidth(i_Peak), &
          SourceIntensity(i_Peak), SourceIntSpread(i_Peak), SourceIntVol(i_Peak), Chi2(i_Peak), &
+         Chi2M(i_Peak), Powr3(i_Peak), Powr5(i_Peak), &
          I3(i_Peak)*100., SourceUn(i_Peak)*100., SourceLin(i_Peak)*100., SourceCirc(i_Peak)*100., &
          Peakpos(i_Peak)-OrignlPeakpos(i_Peak), SourcePos(1:3,i_Peak)-OrignlSourcePos(1:3,i_Peak), &
          I20, SourcePolZen(1,i_Peak), SourcePolAzi(1,i_Peak), &
@@ -958,25 +991,25 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
       If(SourceIntVol(i_Peak).gt.1000.) SourceIntVol(i_Peak)=999.
       message="(A,I4, ',',F11.6,3(',',F11.5),', ',I4, ',', F7.2,',', F7.1,',',1pg12.4, ',',0pF6.1, "&
 !         //" 20g12.4)"
-         //" 3(',',F6.1), 2(',',f7.2),1p, 6(', ',g12.4,',',g12.4),' , ',g12.4 )"
+         //" 3(',',F6.1), 2(',',f7.2),1p, 6(', ',g12.4,',',g12.4),' , ',g12.4,0p,' , ',F7.2,2(', ',F6.1) )"
 !      write(2,*) message
 !      Flush(unit=2)
       write(DataUnit,message) txd, &
          i_peak, SourceTime_ms(i_Peak), SourcePos(1:3,i_Peak)/1000.,  PeakWidth(i_Peak), Chi2(i_Peak), SourceIntVol(i_Peak), &
          I20, I3(i_Peak)*100., SourceUn(i_Peak)*100., SourceLin(i_Peak)*100., SourceCirc(i_Peak)*100., &
          SourcePolZen(1,i_Peak), SourcePolAzi(1,i_Peak),  Stk_NEh(1,1:3,i_Peak), Stk_NEh(2,2:3,i_Peak), Stk_NEh(3,3,i_Peak), &
-         SourceIntensity(i_Peak)
+         SourceIntensity(i_Peak), Chi2M(i_Peak), Powr3(i_Peak), Powr5(i_Peak)
       !
       !write(2,*) 'OutputPkInterfer: DeSelect', i_Peak, DeSelect(i_Peak)
       !Flush(unit=2)
    EndDo
    Close(Unit=DataUnit)
-   Write(2,*) 'Figure-Data File written: "', trim(DataFolder)//TRIM(OutFileLabel)//'ATRID.plt','"'
    Write(2,*) 'Complete Sources-Data File written: "', trim(DataFolder)//TRIM(OutFileLabel)//'ATRID.csv','"'
    Write(2,*) keep,' sources kept out of ',PeakNrTotal
    !
    ! Write files for plotting when more than one source to plot
    If(Keep.gt.1) then
+      Write(2,*) 'Figure-Data File written: "', trim(DataFolder)//TRIM(OutFileLabel)//'ATRID.plt','"'
       write(Qual,"(A,F5.2,'ns & I_V<',F8.1,A)") '"Q<',Chi2_Lim, IVol_lim,',"'
       OPEN(UNIT=DataUnitp,STATUS='unknown',ACTION='WRITE',FILE=trim(DataFolder)//TRIM(OutFileLabel)//'ATRID.plt')
       write(DataUnitp,"(6F9.3,2F9.3,A,F7.1,i3,' 0')") BBx_min(1),BBx_max(1),BBx_min(2),BBx_max(2),BBx_min(3),BBx_max(3), &
@@ -1015,7 +1048,7 @@ Subroutine OutputPkInterfer(PeakNrTotal, Chi2_set, IVol_set, MinSrcDist, NoiseLe
          PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel) )
       Call GLEplotControl(PlotType='SrcsPltLoc', PlotName='ATRID'//TRIM(OutFileLabel), &
          PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel)//'ATRID' )
-      Call GLEplotControl(CleanPlotFile=trim(DataFolder)//TRIM(OutFileLabel)//'ATRID.plt')
+      Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'ATRID.plt') ! automatically uses datafolder/ as lead directory
       ! write(10,"('gle -d pdf -o ',A,'-InfImaMx_',I1,'.pdf ${UtilDir}/SourcesPlot.gle ${FlashFolder}/files/',A)") &!
       !   TRIM(OutFileLabel), i_eo, TRIM(OutFileLabel)//'IntfSpecPowMx'//TRIM(txt)
       !Call GLEplotControl(PlotType='EIPolariz', PlotName='IntfPol'//TRIM(txt)//TRIM(OutFileLabel), &
@@ -1030,7 +1063,7 @@ Subroutine PeakCurtain(i_peak, ContourPlot)
    use Interferom_Pars, only :  Nr_IntFerMx, Nr_IntferCh ! the latter gives # per chunk
    use Interferom_Pars, only : Cnu_p0, Cnu_t0, Cnu_p1, Cnu_t1, IntfNuDim, AntPeak_OffSt
    Use Interferom_Pars, only : N_smth, N_fit, i_chunk
-   Use Interferom_Pars, only : dStI, dStI12, dStQ, dStU, dStV, dStI3, dStU1, dStV1, dStU2, dStV2, Chi2pDF
+  ! Use Interferom_Pars, only : dStI, dStI12, dStQ, dStU, dStV, dStI3, dStU1, dStV1, dStU2, dStV2, Chi2pDF
    Use Interferom_Pars, only : PolZen, PolAzi, PolMag, PoldOm, Stk_NEh  !  calculated in "PolTestCath", called from EI_PolGridDel when (Outpt.ge.1); (PolMag(k), PolZen(k), PolAzi(k), PoldOm(k), k=1,3)
    use ThisSource, only : SourcePos, PeakPos, ExclStatNr, PeakNrTotal
    Use Interferom_Pars, only : Alloc_EInterfImag_Pars, DeAlloc_EInterfImag_Pars
@@ -1195,7 +1228,7 @@ Subroutine WindowOptimal(N_Smth, smooth, Intens, N_Smth_new, Sampl_shift, PkW, A
    ! c)  Take N_smooth as difference between up and down minima
    ! d)  Put center at half
    use constants, only : dp
-   use DataConstants, only : DataFolder, OutFileLabel
+   use DataConstants, only : DataFolder
    Implicit none
    Integer, intent(in) :: N_Smth, PkW
    Real(dp), intent(in) :: smooth(-N_Smth:N_Smth), Intens(-N_Smth:N_Smth), A_Bckgr
@@ -1320,7 +1353,6 @@ End Subroutine WindowOptimal
 Subroutine WindowCutting_N_Smth(N_Smth, N_Window, Intens, DeadEnd, Nmin, SourcePos_C, SourceWidth_C, N_Pks, NoiseLevel)
 !  This cutting routine selects the windows close in length to N_Smth
    use constants, only : dp
-   !use DataConstants, only : DataFolder, OutFileLabel
    Implicit none
    Integer, intent(in) :: N_Smth, N_Window, DeadEnd, Nmin
    Real(dp), intent(in) :: Intens(1:N_Window), NoiseLevel
@@ -1360,7 +1392,6 @@ End Subroutine WindowCutting_N_Smth
 Subroutine WindowCutting(N_Window, Intens, DeadEnd, Nmin, SourcePos_C, SourceWidth_C, SourceLabel_C, N_minima, NoiseLevel)
 !  This cutting routine selects the windows with minimal length to cover a pulse
    use constants, only : dp
-   !use DataConstants, only : DataFolder, OutFileLabel
    Implicit none
    Integer, intent(in) :: N_Window, DeadEnd, Nmin
    Real(dp), intent(in) :: Intens(1:N_Window), NoiseLevel
@@ -1582,7 +1613,6 @@ End Subroutine IntensitySpread
 !-----------------------------------------
 Subroutine WeightedIPCA(PeakNrTotal, Locations, Weight, Spread_SclLong, Spread_Aspect, verbose)
    use Constants, only : dp, pi !,sample,c_mps, pi, sample_ms
-   !use DataConstants, only : DataFolder, OutFileLabel
    Implicit none
    Integer, intent(in) :: PeakNrTotal
    Integer, intent(in) :: Locations(1:3,1:PeakNrTotal)
@@ -1630,7 +1660,6 @@ End Subroutine WeightedIPCA
 !-----------------------------------------
 Subroutine LocationPCA(PeakNrTotal, Locations, Spread_SclLong, Spread_Aspect, verbose)
    use Constants, only : dp, pi !,sample,c_mps, pi, sample_ms
-   !use DataConstants, only : DataFolder, OutFileLabel
    Implicit none
    Integer, intent(in) :: PeakNrTotal
    !Real(dp), intent(in) :: Locations(1:3,1:PeakNrTotal)
@@ -1674,7 +1703,7 @@ End Subroutine LocationPCA
 !=================
 Subroutine ATRID_Run(PeakStartTref_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix, ContourPlot )
    use constants, only : dp, ci, pi, c_mps, sample_ms
-   Use Interferom_Pars, only : Polar, NewCenLoc,  AmpltPlot
+   Use Interferom_Pars, only : Polar, NewCenLoc,  AmpltPlot, MakeCurtainPlot, MakeContourPlots
    Use Interferom_Pars, only : N_pix, d_loc, CenLocPol, CenLoc, PixLoc, IntFer_ant
    Use Interferom_Pars, only : SumStrt, SumWindw, NrSlices, SliceLen
    Use Interferom_Pars, only : N_smth, NrPixSmPowTr, i_chunk
@@ -1682,15 +1711,16 @@ Subroutine ATRID_Run(PeakStartTref_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix,
    use DataConstants, only : OutFileLabel, DataFolder, Time_Dim !, Cnu_dim,
    use Chunk_AntInfo, only : StartT_sam, TimeFrame,   NoiseLevel, Simulation ! , RefAnt
    use FFT, only : RFTransform_su, DAssignFFT !, RFTransform_CF, RFTransform_CF2CT
-   use HDF5_LOFAR_Read, only : CloseDataFiles
+   use HDF5_DataRead, only : CloseDataFiles
    use GLEplots, only : GLEplotControl
+   use CPU_timeUsage, only : CPU_usage
    Implicit none
    Integer, intent(in) :: i_Peak
    Real(dp), intent(in) :: PeakStartTref_ms(*), BoxSize, BoxFineness
    Real(dp), intent(out) :: dpix(1:3)
    Integer, intent(out) :: Npix(1:3,1:2)
    Integer, intent(in) :: ContourPlot
-   integer :: i  !,j, k, i_s, i_loc(1), i_ant, j_corr, i_eo, Station, j_IntFer, i_nu,  nxx
+   integer :: i , AntReadErr !,j, k, i_s, i_loc(1), i_ant, j_corr, i_eo, Station, j_IntFer, i_nu,  nxx
    character(len=3) :: txt
    character(len=100) :: OutFileLabel_original
    Real(dp), save :: CenLoc_old(1:3), GridVolume(1:3)
@@ -1728,12 +1758,14 @@ Subroutine ATRID_Run(PeakStartTref_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix,
       !  Read the time traces
       !write(2,*) 'CenLoc_old(1:3)', i_chunk_old, CenLoc_old(1:3)
       Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-      Call AntennaRead(i_chunk, CenLoc)
-      If(Simulation.eq."") CALL CloseDataFiles()    ! no more reading of antenna data
+      Call AntennaRead(i_chunk, CenLoc, AntReadErr)
+      !If(Simulation.eq."") CALL CloseDataFiles()    ! no more reading of antenna data
       call DAssignFFT()                   !>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+      !If(AntReadErr.ne.0) return
       CenLoc_old(1:3) = CenLoc(1:3)
       Start_old = StartT_sam(1)
    EndIf
+   !Call CPU_usage('!after natennaRead')
    !
    If(NoiseLevel.lt.0) NoiseLevel=0.2
    !
@@ -1743,28 +1775,33 @@ Subroutine ATRID_Run(PeakStartTref_ms, i_Peak, BoxSize, BoxFineness, dpix, Npix,
    ! ----------------------------------------------------
    If(ContourPlot.gt.0) write(txt,"('+',I2.2)") i_peak
    If(ContourPlot.lt.0) write(txt,"('-',I2.2)") i_peak
-   If(ContourPlot.ne.0) then
+   If(ContourPlot.ne.0 .and. MakeContourPlots) then
       OutFileLabel_original=OutFileLabel
       OutFileLabel=TRIM(OutFileLabel)//txt
    EndIf
+   !write(2,*) '!ATRID_Run:', ContourPlot, txt, MakeCurtainPlot, MakeContourPlots
    ! main loop over direction antennas
    GridVolume(1:3)=BoxSize
-   GridVolume(3)=2*BoxSize
+   GridVolume(3)=2*BoxSize  ! 28 June '26
+   !Call CPU_usage('!before EI_run')
    Call EI_run(GridVolume, BoxFineness)
+   !Call CPU_usage('!after EI_run')
    !
    dpix(1:3)=d_loc(1:3)
    Npix(1:3,1:2)=N_pix(1:3,1:2)
    !------------------------------------------
-   If(ContourPlot.ne.0) then
+   If(ContourPlot.ne.0 .and. MakeContourPlots) then
       write(2,*) 'prepare plot: "', 'EIContour'//TRIM(OutFileLabel), '" --------------'
       !Call GLEplotControl(PlotType='EIContour-QUV', PlotName='EIContourQUV'//TRIM(OutFileLabel), &
       !         PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel))
       Call GLEplotControl(PlotType='EIContour', PlotName='EIContour'//TRIM(OutFileLabel), &
                PlotDataFile=TRIM(DataFolder)//TRIM(OutFileLabel))
-      Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'_EISpec*.dat')
-      Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'Interferometer*.z')
-      !Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'IntfSpecPowMx_d.dat')
-      !Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'IntfSpecWin_d.csv')
+      !If(ContourPlot.gt.0) then
+         Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'_EISpec*.dat')
+         Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'Interferometer*.z')
+         !Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'IntfSpecPowMx_d.dat')
+         !Call GLEplotControl(CleanPlotFile=TRIM(OutFileLabel)//'IntfSpecWin_d.csv')
+      !EndIf
       OutFileLabel=OutFileLabel_original
    EndIf
    !

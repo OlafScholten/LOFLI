@@ -5,15 +5,15 @@ Subroutine ImpulsImagRun
    use DataConstants, only : Calibrations, OutFileLabel, EdgeOffset
    use ThisSource, only : CCShapeCut_lim, ChiSq_lim, EffAntNr_lim, Dual, Safety !, PeakPos
    use FitParams, only : FullSourceSearch, SigmaGuess, AntennaRange, SearchRangeFallOff, Sigma_AntT
-   use Chunk_AntInfo, only : StartT_sam, AntennaNrError, DataReadError, TimeFrame !, BadAnt_nr, BadAnt_SAI ExcludedStatID,
+   use Chunk_AntInfo, only : StartT_sam, AntennaNrError, DataReadError, TimeFrame !, BadAnt_nr, SAI_BadAnt ExcludedStatID,
    use Chunk_AntInfo, only : NoiseLevel, PeaksPerChunk !TimeBase, Simulation, WriteSimulation
    use Chunk_AntInfo, only : Station_OutOfRange, Unique_StatID, Nr_UniqueStat
    use FFT, only : RFTransform_su,DAssignFFT
-   use Explore_Pars, only : NMin, NMax, Emin, EMax
+   use Explore_Pars, only : QualGoodSrcs, NMin, NMax, Emin, EMax
    use StationMnemonics, only : Statn_ID2Mnem
    use GLEplots, only : GLEplotControl
    Implicit none
-   INTEGER :: DATE_T(8),i
+   INTEGER :: DATE_T(8),i, AntReadErr
    Integer :: j,i_chunk, ChunkNr_start, ChunkNr_stop, units(0:2) !, CurtainWidth
    Integer :: i_dist, i_guess, nxx, valueRSS
    Real*8 :: StartTime_ms, StartingTime, StoppingTime, D
@@ -45,6 +45,8 @@ Subroutine ImpulsImagRun
       !StartTime_ms=StartTime_ms + sqrt(SUM(SourceGuess(:,1)*SourceGuess(:,1)))*1000.*RefracIndex(SourceGuess(3,1))/c_mps ! convert to reference antenna time
       StartTime_ms=StartTime_ms + tShift_ms(SourceGuess(:,1)) ! convert to reference antenna time
    EndIf
+   !
+   QualGoodSrcs=ChiSq_lim/10.
    Write(TxtImagingPars,"(A,I3,A,F6.1,A,F4.1,A,F4.1,A,F4.0,A,F5.0,A,F5.1,A,F6.1,A,3F5.1,A,i5)") &
       'FitRange=',Safety,'[ 5 ns ],',AntennaRange,'[km], Sigma_AntT=',Sigma_AntT, &
       '[samples], SearchRangeFallOff-factor=',SearchRangeFallOff,', CCShapeCut_lim=',CCShapeCut_lim*100., &
@@ -113,7 +115,7 @@ Subroutine ImpulsImagRun
    write(18,*) '! StartT_sam[ms]:', '1000.d0*StartT_sam(1)*sample, (TimeFrame-1)*(Time_dim-2*EdgeOffset)*1000.*sample, ', &
       'Peakpos_0, SourcePos(:,1)/1000., FitQual, 100.*N_EffAnt/Max_EffAnt, PeakSAmp(i_peakS,i_eo), Wl, Wu,i_eo'
    Write(18,"('!', A13, 3A11,A9)")  'StartT','N[km]','E[km]','h[km]','label'
-   Write(18,"('C # 2 1',A8,3(A10,','),A12,';',A9,',',3(A8,','),2(A4,','),A7,',',2(A3,','),A3)") &
+   Write(18,"('C # 2 1',A8,3(A10,','),A12,';',A9,',',3(A5,','),2(A3,','),A7,',',2(A3,','),A3)") &
       'Peakpos','N[m]','E[m]','h[m]','t[ms]','Chi^2','N_a','N_mx','Ampl','W_l','W_u','eo'
 !                  Write(18,"('C',i2,' 2 1',I8,3(F10.2,','),F12.5,';',f9.3,',',2(I4,','),I7,',',2(I3,','),2I3)") &
 !                     i_FvStr, Peakpos_0, SourcePos(:,1), &
@@ -129,10 +131,11 @@ Subroutine ImpulsImagRun
          ,' [ms]=',StartT_sam(1),' [Samples]; SourceGuess=',SourceGuess(:,i_chunk),';  1=North, 2=East, 3=vertical(plumbline)'
       Call RFTransform_su(Time_dim)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
         !Source_Crdnts= (/ 10000 , 16000 , 4000 /)    ! 1=North, 2=East, 3=vertical(plumbline)
-      Call AntennaRead(i_chunk,SourceGuess(:,i_chunk))
+      Call AntennaRead(i_chunk,SourceGuess(:,i_chunk), AntReadErr)
       Call DAssignFFT()
       If(DataReadError.ne.0) cycle  !  set in AntennaRead
       If(AntennaNrError.gt.0) cycle  !  set in AntennaRead
+      If(AntReadErr.ne.0) exit
       !
       !write(18,*) '5star: processing chunk nr',TimeFrame
       Call SourceFind(TimeFrame,SourceGuess,units)
@@ -174,18 +177,18 @@ Subroutine ImpulsImagRun
    lname='AFlashImage.in'  ! temporary name holder
    Open(UNIT=10,STATUS='unknown',ACTION='WRITE',FILE=TRIM(lname))
    If(Dual) then
-      write(10,"(A,A)") '&Parameters  datafile="'//TRIM(Sources1)//'", PlotName="'//TRIM(OutFileLabel)//'d", ', &
-         'CutSigmaH=17., LinCutH=2., RMS_ns= 3.5 , DelNEff=25,  AmplitudePlot=10. '
+      write(10,"(A,A,F5.2,A)") '&Parameters  datafile="'//TRIM(Sources1)//'", PlotName="'//TRIM(OutFileLabel)//'d", ', &
+         'CutSigmaH=170., LinCutH=2., RMS_ns=',sqrt(QualGoodSrcs),', DelNEff=25,  AmplitudePlot=3. '
       write(10,"(A,4f8.1,' 0.0 12. ',2f7.1,' &End')") ' NEhtBB= ', &
             NMin, NMax, Emin, EMax, StartingTime, StoppingTime !  plotting command
       write(10,"('======================================================')")
    Else
-      write(10,"(A,A)") '&Parameters  datafile="'//TRIM(Sources1)//'", PlotName="'//TRIM(OutFileLabel)//'e", ', &
-         'CutSigmaH=17., LinCutH=2., RMS_ns= 3.5 , DelNEff=25,  AmplitudePlot=10. '
+      write(10,"(A,A,F5.2,A)") '&Parameters  datafile="'//TRIM(Sources1)//'", PlotName="'//TRIM(OutFileLabel)//'e", ', &
+         'CutSigmaH=170., LinCutH=2., RMS_ns=',sqrt(QualGoodSrcs),', DelNEff=25,  AmplitudePlot=3. '
       write(10,"(A,4f8.1,' 0.0 12. ',2f7.1,' &End')") ' NEhtBB= ', &
             NMin, NMax, Emin, EMax, StartingTime, StoppingTime !  plotting command
-      write(10,"(A,A)") '&Parameters  datafile="'//TRIM(Sources2)//'", PlotName="'//TRIM(OutFileLabel)//'o", ', &
-         'CutSigmaH=17., LinCutH=2., RMS_ns= 3.5 , DelNEff=25,  AmplitudePlot=10. '
+      write(10,"(A,A,F5.2,A)") '&Parameters  datafile="'//TRIM(Sources2)//'", PlotName="'//TRIM(OutFileLabel)//'o", ', &
+         'CutSigmaH=170., LinCutH=2., RMS_ns=',sqrt(QualGoodSrcs),', DelNEff=25,  AmplitudePlot=3. '
       write(10,"(A,4f8.1,' 0.0 12. ',2f7.1,' &End')") ' NEhtBB= ', &
             NMin, NMax, Emin, EMax, StartingTime, StoppingTime !  plotting command
       write(10,"('======================================================')")

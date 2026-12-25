@@ -7,14 +7,19 @@ Module Chunk_AntInfo
     Integer, parameter :: LOFARNrMax=39  ! smaller or equal to Station_nrMax
     Character(len=5), save :: LOFAR_name(1:LOFARNrMax)=(/&
         "CS001","CS002","CS003","CS004","CS005","CS006","CS007","CS011","CS013","CS017",&
-        "CS021","CS024","CS026","CS030","CS031","CS032","CS101","CS103","CS201","CS301",&
+        "CS021","CS024","CS026","CS028","CS030","CS031","CS032","CS101","CS103","CS201","CS301","CS302",&
         "CS401","CS501","RS106","RS205","RS208","RS210","RS305","RS306","RS307","RS310",&
-        "RS406","RS407","RS409","RS503","RS508","CS302","CS028","RS509","XS   "  /)
+        "RS406","RS407","RS409","RS503","RS508","RS509","XS   "  /)
     Integer, save :: LOFAR_number(1:LOFARNrMax)=&
         (/   1 ,     2 ,     3 ,     4 ,     5 ,     6 ,     7 ,    11 ,    13 ,    17 ,&
-            21 ,    24 ,    26 ,    30 ,    31 ,    32 ,   101 ,   103 ,   121 ,   141 ,&
+            21 ,    24 ,    26 ,    28 ,    30 ,    31 ,    32 ,    41 ,    43 ,    51 ,    61 ,    62 ,&
+            71 ,    81 ,   106 ,   205 ,   208 ,   210 ,   305 ,   306 ,   307 ,   310 ,&
+           406 ,   407 ,   409 ,   503 ,   508 ,   509 ,     0    /)
+    Integer, save :: LOFAR1_number(1:LOFARNrMax)=&
+        (/   1 ,     2 ,     3 ,     4 ,     5 ,     6 ,     7 ,    11 ,    13 ,    17 ,&
+            21 ,    24 ,    26 ,    28 ,    30 ,    31 ,    32 ,   101 ,   103 ,   121 ,   141 ,   142 ,&
            161 ,   181 ,   106 ,   125 ,   128 ,   130 ,   145 ,   146 ,   147 ,   150 ,&
-           166 ,   167 ,   169 ,   183 ,   188 ,   142 ,    28 ,   189 ,     0    /)
+           166 ,   167 ,   169 ,   183 ,   188 ,   189 ,     0    /)
     Character(len=80), save :: Simulation
     Integer, save :: WriteSimulation(2)=(/ -1,-1 /)  ! start sample, window size
     ! Convention for i_ant
@@ -74,10 +79,13 @@ Module Chunk_AntInfo
     Integer, save :: Nr_UniqueHStat=0      ! constructed in "Find_unique_StatAnt" in FitParams.f90
     Integer, save :: Nr_UniqueHAnt=0
     Integer, save :: BadAnt_nr, PolFlp_nr
-    Integer, parameter :: BadAnt_nr_max=100, PolFlp_nr_max=20, SgnFlp_nr_max=40 ! BadAnt_nr_max=100 on March 19, 2021
-    Integer, save :: BadAnt_SAI(BadAnt_nr_max)  ! SAI = Station+Antenna_ID = station_ID*1000 + Ant_nr
-    Integer, save :: PolFlp_SAI(PolFlp_nr_max)
-    Integer, save :: SignFlp_SAI(SgnFlp_nr_max),SgnFlp_nr
+    Integer, parameter :: BadAnt_nr_max=100, PolFlp_nr_max=20, SignFlp_nr_max=40 ! BadAnt_nr_max=100 on March 19, 2021
+    Integer, save :: SAI_BadAnt(BadAnt_nr_max)  ! SAI = Station+Antenna_ID = station_ID*1000 + Ant_nr
+    Integer, save :: SAI_PolFlp(PolFlp_nr_max)
+    Integer, save :: SAI_SignFlp(SignFlp_nr_max),SignFlp_nr
+    !Integer, save :: BadAnt_SAI(BadAnt_nr_max)  ! SAI = Station+Antenna_ID = station_ID*1000 + Ant_nr
+    !Integer, save :: PolFlp_SAI(PolFlp_nr_max)  ! these use LOFAR1 station IDs, to be phased out
+    !Integer, save :: SignFlp_SAI(SignFlp_nr_max)
     Integer, save :: ExcludedStatID(ExcludedStat_max)
     Character(len=6), save :: ExcludedStat(ExcludedStat_max)
     Integer, save :: SaturatedSamplesMax  ! Max nr of saturated samples per chunk
@@ -101,6 +109,7 @@ Module Chunk_AntInfo
     !Logical, save :: IntfPhaseCheck=.true. ! Print phase info when performing interference imaging
     Real(dp),save :: NormOdd, NormEven, NormHOdd, NormHEven !Powr_eo(0:1)
     !Integer,save :: NAnt_eo(0:1)
+    Integer, save :: Data_structure
     contains
 ! --------------
     Subroutine Alloc_Chunk_AntInfo
@@ -339,6 +348,7 @@ Module FitParams
     Real(dp), save :: Fit_TimeOffsetStat(0:2*LOFARNrMax)
     Real(dp), save, allocatable :: Fit_TimeOffsetAnt(:)
     Real(dp), save :: FitQual    ! chi^2 value which is optimized
+    Real(dp), save :: AveRMS_ns    ! mean RMS deviation, set in "FitCycle"
     Real(dp), save :: Sigma(4)    ! SQRT(Diagonal) of the covariance matrix
     Real(dp), save :: SpaceCov(1:3,1:3)=reshape((/ -1.D-10,0.d0,0.d0,0.d0,-1.D-10,0.d0,0.d0,0.d0,-1.D-10 /), (/3,3/))    ! The space components of the covariance matrix [m^2]
     Real(dp), save :: Sigma_AntT=3.  ! Intrinsic timing accuracy for pulse-finding in a single antenna [sample]
@@ -379,7 +389,8 @@ Module Explore_Pars
     Real(dp), save, allocatable :: StatsStore_Peak(:,:,:)
     Integer, parameter :: PeakS=4
     Integer, save :: N_ExplTimes
-    Real(dp), save :: NMin=+99., NMax=-99., Emin=+99., EMax=-99. ! Extreme Northing and Easting [km]
+    Real(dp), save :: QualGoodSrcs=3. ! used in "SourceFind"
+    Real(dp), save :: NMin=+99., NMax=-99., Emin=+99., EMax=-99. ! Extreme Northing and Easting [km], certain to be improved
     contains
 ! --------------
     Subroutine Alloc_Explore_Pars

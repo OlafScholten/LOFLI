@@ -37,7 +37,8 @@ Module DS_Select
    Real(dp), save :: Tiny=epsilon(Tiny), Small
    Integer, parameter :: NDataFil=50
    character*20 :: datafile(NDataFil)
-   character*100 :: PlotName, ZoomBox, Image
+   Character(len=20) :: RunOption
+   character*100 :: PlotName, ZoomBox !, Image
    Character(len=180) :: BckgrFile
    Real(dp), save :: TimeBase, t_offset, AmplitudePlot
    Real(dp), save :: tCutl, tCutu, CutSigmaH, LinCutH, RMS_ns, IntensSpread
@@ -47,6 +48,7 @@ Module DS_Select
    Integer, save :: DS_Mode
    Logical, save :: QualPlot
    Logical, save :: StatNCut
+   Logical, save :: RefineSelection
 contains
 !===========================================================
 Subroutine DS_ReadCntrl(Fini)
@@ -54,15 +56,15 @@ Subroutine DS_ReadCntrl(Fini)
    use DataConstants, only : DataFolder !, ProgramFolder, UtilitiesFolder, FlashFolder, FlashName, Windows, RunMode
    Use TrackConstruct, only : PreDefTrackNr, PreDefTrackFile, SrcDensTimeResol
    Use TrackConstruct, only : TrackNr, LongTrackNr, LongTrack_Min, TrackNrMax, NLongTracksMax, TrackLenMax, LongTrack_Min
-   Use TrackConstruct, only : Wtr, Aweight, MaxTrackDist, TimeWin, HeightFact, dt_MTL, TrackENr, TrackE, TrackNrLim
+   Use TrackConstruct, only : Wtr, Aweight, MaxTrackDist, TimeWin, HeightFact, dt_MTL, TrackENr, TrackE
    use LOFLI_Input
    IMPLICIT none
    Integer, intent(out) :: Fini
    Integer :: j, nxx
-   Character(len=20) :: RunOption !, shellin
-   Character(len=120) :: PlotFile
+!   Character(len=120) :: PlotFile
    logical :: ExistDataFile
-   NAMELIST /Parameters/ datafile, BckgrFile, PlotName, TimeBase, &
+   Real(dp) :: Fl_out
+   NAMELIST /Parameters/ datafile, BckgrFile, PlotName, TimeBase, RefineSelection, &
       SMPowCut, I_ImgCut, MaxAmplFitPercent, FileStatN, StatNCut, SrcDensTimeResol, AmplitudePlot, &
       tCutl, tCutu, RunOption , xyztBB, NEhtBB, CutSigmaH, LinCutH, RMS_ns, IntensSpread, DelNEff, ZoomBox &
    , MaxTrackDist, Wtr, Aweight, TimeWin, PreDefTrackFile, dt_MTL, HeightFact, NLongTracksMax, LongTrack_Min &
@@ -86,7 +88,7 @@ Subroutine DS_ReadCntrl(Fini)
    tCutl=0.; tCutu=0.
    RunOption=''
    MaxAmplFitPercent=0.1
-   SrcDensTimeResol=0.1 ! [ms]
+   SrcDensTimeResol=tiny ! [ms]
    BckgrFile=''
    datafile(:)=''
    PreDefTrackFile=''
@@ -97,10 +99,9 @@ Subroutine DS_ReadCntrl(Fini)
    LinCutH = 0.
    RMS_ns = 10.
    StatNCut=.false.
-   MaxTrackDist= 0.1 ! [km]
+   MaxTrackDist= -0.1 ! [km]
    Wtr= 0.5      ! Weight for next point on track
    dt_MTL=tiny
-   TimeWin=0.1
    DelNEff=5
    HeightFact=3.
    NLongTracksMax=0
@@ -108,25 +109,78 @@ Subroutine DS_ReadCntrl(Fini)
    ZoomBox='NoBox'
    IntensSpread=40.
    PolarAna=.false.
+   RefineSelection=.false.
+   TimeWin=-0.1
    !
    Fini=0
+   Read(*,"(A100)",IOSTAT=nxx) BckgrFile
+   Write(2,*) 'first line: "', TRIM(BckgrFile),'"'
+   Backspace(Unit=5,IOSTAT=nxx)  !   (unit = 5, file = 'stdin')
+   BckgrFile=""
    read(*,NML = Parameters,IOSTAT=nxx)
    If(nxx.ne.0) Then
-      Backspace(Unit=5)  !   (unit = 5, file = 'stdin')
-      Write(2,NML = Parameters)
-      Read(*,"(A100)") BckgrFile
-      Write(2,*) 'last line:', TRIM(BckgrFile)
-      !If((BckgrFile(1:4).eq.'&end') .or. (BckgrFile(1:4).eq.'&End')) Then
-         Write(2,*) '======================  A fatal error in namelist "Parameters" occurred, '
-      !Else
-         Write(2,*) '======================  or the end of intended input was reached.'
-      !EndIf
+      Backspace(Unit=5,IOSTAT=nxx)  !   (unit = 5, file = 'stdin')
+      If(nxx.ne.0) stop 'input'
+      Read(*,"(A100)",IOSTAT=nxx) BckgrFile
+      Write(2,*) 'last line: "', TRIM(BckgrFile),'"'
+      If(nxx.eq.0) Then
+         If((BckgrFile(1:4).eq.'&end') .or. (BckgrFile(1:4).eq.'&End')) Then
+            Write(2,*) '======================  A fatal error in namelist "Parameters" occurred, '
+            Write(2,NML = Parameters)
+         Else
+            Write(2,*) '======================  the end of intended input was reached.'
+         EndIf
+      Else
+         Write(2,*) '======================  error',nxx,' at the end of intended input.'
+      EndIf
       !write(2,NML = Parameters,IOSTAT=nxx)
       Fini=1
       return
    EndIf
    VelDist=.false.
    If(Sum(VelDist_NEht(:)**2).gt.0.0001) VelDist=.true.
+   !
+   If(NEhtBB(1).ne.Tiny) Then
+      xyztBB(1:2)=NEhtBB(3:4)
+      xyztBB(3:4)=NEhtBB(1:2)
+      xyztBB(5:8)=NEhtBB(5:8)
+      write(2,*) 'equivalent xyztBB=', xyztBB(:)
+   Else
+      NEhtBB(3:4)=xyztBB(1:2)
+      NEhtBB(1:2)=xyztBB(3:4)
+      NEhtBB(5:8)=xyztBB(5:8)
+   EndIf
+   If(NEhtBB(1) .gt. NEhtBB(2)) Then ! interchange
+      NEhtBB(1)=xyztBB(4)
+      NEhtBB(2)=xyztBB(3)
+      xyztBB(3:4)=NEhtBB(1:2)
+   EndIf
+   If(NEhtBB(3) .gt. NEhtBB(4)) Then ! interchange
+      NEhtBB(3)=xyztBB(2)
+      NEhtBB(4)=xyztBB(1)
+      xyztBB(1:2)=NEhtBB(3:4)
+   EndIf
+   If(NEhtBB(5) .gt. NEhtBB(6)) Then ! interchange
+      NEhtBB(5)=xyztBB(6)
+      NEhtBB(6)=xyztBB(5)
+      xyztBB(5:6)=NEhtBB(5:6)
+   EndIf
+   If(NEhtBB(7) .gt. NEhtBB(8)) Then ! interchange
+      NEhtBB(7)=xyztBB(8)
+      NEhtBB(8)=xyztBB(7)
+      xyztBB(7:8)=NEhtBB(7:8)
+   EndIf
+   !
+   If(TimeWin.le.0) Then
+      TimeWin=(NEhtBB(8)-NEhtBB(7))/20.
+      Call SetSignDig(3,-1,TimeWin,Fl_out)  ! N_sign,Rnd_up, Fl_in,Fl_out)
+      TimeWin=Fl_out
+   EndIf
+   If(MaxTrackDist.le.0) Then
+      MaxTrackDist=sqrt( (NEhtBB(2)-NEhtBB(1))**2+(NEhtBB(4)-NEhtBB(3))**2+(NEhtBB(6)-NEhtBB(5))**2 )/100.
+      Call SetSignDig(3,-1,MaxTrackDist,Fl_out)  ! N_sign,Rnd_up, Fl_in,Fl_out)
+      MaxTrackDist=Fl_out
+   EndIf
    !
    ! Automatic RunOption setting when not specified in input
    If(RunOption.eq. '') Then
@@ -157,10 +211,13 @@ Subroutine DS_ReadCntrl(Fini)
    end if
    !
    If(SrcDensTimeResol.eq.tiny) SrcDensTimeResol=TimeWin
-   If(dt_MTL.eq.tiny) dt_MTL=TimeWin
+   If(dt_MTL.le.tiny)  dt_MTL=TimeWin
    !
    write(2,*) 'RunOption:', RunOption
    If(RunOption(1:1).eq.'P') RunOption(1:1)='A'
+   !
+   Call PrintValues(RefineSelection,'RefineSelection', 'Interactively refine selection criteria')  !
+   !
    SELECT CASE (RunOption(1:1))
    CASE("I")  ! Impulsive Imager
       Write(2,*) 'Image data from Impulsive Imager, PlotName=',TRIM(PlotName)
@@ -293,36 +350,6 @@ Subroutine DS_ReadCntrl(Fini)
       Write(*,*) '- "ATRID" for the Adaptive TRI-D imager with polarization observables'
       Stop 'No valid RunOption specified in namelist input'
    End SELECT
-   If(NEhtBB(1).ne.Tiny) Then
-      xyztBB(1:2)=NEhtBB(3:4)
-      xyztBB(3:4)=NEhtBB(1:2)
-      xyztBB(5:8)=NEhtBB(5:8)
-      write(2,*) 'equivalent xyztBB=', xyztBB(:)
-   Else
-      NEhtBB(3:4)=xyztBB(1:2)
-      NEhtBB(1:2)=xyztBB(3:4)
-      NEhtBB(5:8)=xyztBB(5:8)
-   EndIf
-   If(NEhtBB(1) .gt. NEhtBB(2)) Then ! interchange
-      NEhtBB(1)=xyztBB(4)
-      NEhtBB(2)=xyztBB(3)
-      xyztBB(3:4)=NEhtBB(1:2)
-   EndIf
-   If(NEhtBB(3) .gt. NEhtBB(4)) Then ! interchange
-      NEhtBB(3)=xyztBB(2)
-      NEhtBB(4)=xyztBB(1)
-      xyztBB(1:2)=NEhtBB(3:4)
-   EndIf
-   If(NEhtBB(5) .gt. NEhtBB(6)) Then ! interchange
-      NEhtBB(5)=xyztBB(6)
-      NEhtBB(6)=xyztBB(5)
-      xyztBB(5:6)=NEhtBB(5:6)
-   EndIf
-   If(NEhtBB(7) .gt. NEhtBB(8)) Then ! interchange
-      NEhtBB(7)=xyztBB(8)
-      NEhtBB(8)=xyztBB(7)
-      xyztBB(7:8)=NEhtBB(7:8)
-   EndIf
    write(2,"(A,3(2F9.3,2x),A,2F10.4,A)") 'used NEhtBB=', NEhtBB(1:6),'[km]', xyztBB(7:8),' [ms]'
    Write(2,"(A,3F9.3,A,F8.1,A)")  'Wind speed correction=', SpeedNEht(1:3),' [m/s] and reference time=', SpeedNEht(4), &
          ' [ms] from timebase.'  !
@@ -342,6 +369,34 @@ End Subroutine DS_ReadCntrl
 !===========================================================
 End Module DS_Select
 !===========================================================
+Subroutine SetSignDig(N_sign,Rnd_up, Fl_in,Fl_out)
+   Use constants, only : dp
+   Implicit none
+   Real(dp), intent(in) :: Fl_in
+   Real(dp), intent(out) :: Fl_out
+   Integer, intent(In) :: N_sign, Rnd_up
+   Real(dp) :: fact
+   Integer :: i, Isig
+   ! find significant digit
+   fact=1.d0
+   Do i=1,6
+      Isig=ABS(NINT(Fl_in*fact + Rnd_up*0.499))
+      If(Isig.ge.10) Then
+         Fact=fact/10.d0
+      ElseIf(Isig.le.0) Then
+         Fact=fact*10.d0
+      Else
+         exit
+      EndIf
+      !write(2,*) '!SetSignDig, i', i,Isig,fact, Fl_in
+   EndDo
+   !
+   Fact=Fact*(10.d0**(N_sign-1))
+   Isig=NINT(Fl_in*Fact + Rnd_up*0.499)
+   Fl_out=Isig/fact
+   !write(2,*) '!SetSignDig, fact', Isig,fact, Fl_in, Fl_out, N_sign, Rnd_up
+   Return
+End Subroutine SetSignDig
 !===============================================
 Subroutine SelectBB(xMinR, xMaxR, yMinR, yMaxR, zMinR, zMaxR, tMinR, tMaxR)
 !     Possibly overwrite the BB (xyztRBB) read from file
@@ -364,14 +419,15 @@ Subroutine SelectBB(xMinR, xMaxR, yMinR, yMaxR, zMinR, zMaxR, tMinR, tMaxR)
    EndIf
 End Subroutine SelectBB
 !===========================================================
-Subroutine DS_ReadSelData
+Subroutine DS_ReadSelData(Image)
 !  Read Selected Data
    ! Apply quality criteria to select sources
    ! On return:   Selected sources in RA
-   Use DS_Select, only : DS_Mode, datafile, PlotName, Image
+   Use DS_Select, only : DS_Mode, datafile, PlotName!, Image
    Use constants, only : dp
    use DataConstants, only : FlashFolder, FlashName
    IMPLICIT none
+   Character(len=*), intent(out) :: Image
    If(DS_Mode .eq. 1) Then  ! Impulsive imager data
       Call DS_ReadSelData_Imp
       Image='I-'//TRIM(FlashName)//TRIM(PlotName)
@@ -411,7 +467,7 @@ Subroutine DS_ReadSelData_Imp
    Character(len=180) :: lineTXT
    Character(len=100) :: txt
    Integer :: i,j, Nxx
-   real*8 :: x,y,z,t, val, sigma(1:3), Q, Chi, t_start
+   real*8 :: x,y,z,t, val, sigma(1:3), Q, t_start
    integer :: N_EffAnt, Max_EffAnt, Ampl, Wl, Wu
    !
    Maxd=123000
@@ -450,7 +506,6 @@ Subroutine DS_ReadSelData_Imp
             read(28,*,end=998,iostat=nxx)  i,y,x,z,t,val,sigma
          EndIf
          Ampl=100+mod(i,10) ; Wl=1 ; Wu=1
-         !TOrder=+1  ! older version
          !write(2,*) 'Read error:',nxx,i,y,x,z,t,val,sigma, N_EffAnt, Max_EffAnt, Ampl, Wl, Wu
       Endif
       x=x/1000.d0                   ! convert to [km]
@@ -464,7 +519,7 @@ Subroutine DS_ReadSelData_Imp
       if(t.le.xyztBB(7) .or. t.ge.xyztBB(8)) cycle   ! [ms]
       if(t.gt.tCutl .and. t.lt.tCutu) cycle  ![ms]
       !
-      write(2,"(/,A,I0,1x,A)") 'pass box cuts:',Nxx,lineTXT
+      !write(2,"(/,A,I0,1x,A)") 'pass box cuts:',Nxx,lineTXT
 !     CutSigma_h  <-- ICVal
 !     LinCutH <-- Height_1
 !     RMS_ns <-- Chi_max
@@ -476,7 +531,7 @@ Subroutine DS_ReadSelData_Imp
          Endif
          If(Q.gt. CutSigmaH) cycle !  .and. val.gt.CutSigmaH) cycle
       EndIf
-      write(2,*) 'pass sigma cuts:',Q
+      !write(2,*) 'pass sigma cuts:',Q
       !
       Q=sqrt(val)
       If(DelNEff .lt. 0) then
@@ -484,7 +539,7 @@ Subroutine DS_ReadSelData_Imp
       else
          If( (Max_EffAnt - N_EffAnt) .gt. DelNEff) cycle
       Endif
-      write(2,*) 'RMS cuts:',Q,RMS_ns, j
+      !write(2,*) 'RMS cuts:',Q,RMS_ns, j
       If(Q.gt. RMS_ns) cycle
       !
       j=j+1
@@ -492,7 +547,7 @@ Subroutine DS_ReadSelData_Imp
       RA(1,j)=t ;  RA(2,j)=y ;  RA(3,j)=x ;  RA(4,j)=z   ! units [ms], [km], [km], [km]
       Label(1,j)=i !;Label(2,j)=Ampl ; Label(3,j)=Wl ; Label(4,j)=Wu
       SrcI20(j)=Ampl
-      QualIndic(1,j)=Chi ; QualIndic(2:4,j)=sigma(1:3)
+      QualIndic(1,j)=sqrt(val) ; QualIndic(2:4,j)=sigma(1:3)
       if(j.eq.maxd) then
          write(*,*) 'Max. dimension reached of', maxd,' at',i
          write(2,*) 'Max. dimension reached of', maxd,' at',i
@@ -1005,7 +1060,7 @@ Subroutine DS_ReadSelData_ATRID
    Real :: Re_Stks(1:6),Im_Stks(1:6)
    Integer :: Width, i_sequence, LastChar, NullRead, n_repack
    Complex :: Stks(1:6)    ! order: (1,1:3), (2,2:3), (3,3)
-   Logical :: RepackData, First29, nonBracket=.false.
+   Logical :: RepackData, First29, nonBracket=.false., Sequence
    Integer :: iRed, iSrc, NrFilesRed, FileFirstSrc(0:NDataFil), ReadI12
    Real(dp) :: FileMin(1:NDataFil), FileMax(1:NDataFil), dist, I_img
    !
@@ -1033,12 +1088,13 @@ Subroutine DS_ReadSelData_ATRID
       i_sequence=0
       NullRead=0
       LastChar=LEN_TRIM(datafile(i_datfil))
-      !   write(2,*) 'RepackData-1', RepackData, First29
+      !   write(2,*) '!RepackData-1', RepackData, First29
       Do While (i_sequence.lt.100)  ! run over the full sequnce of files for this name
-         !write(2,*) trim(datafile(i_datfil)), LastChar, datafile(i_datfil)(LastChar:LastChar)
+      !   write(2,*) "!"//trim(datafile(i_datfil)), LastChar, datafile(i_datfil)(LastChar:LastChar)
          datfile=datafile(i_datfil)
          If(LastChar.ge.2) Then
             If(datafile(i_datfil)(LastChar-1:LastChar-1).eq.'#') then
+               Sequence=.true.
                If(i_sequence.eq.0) Then
                   datfile=datafile(i_datfil)(1:LastChar-2)
 !                  RepackData=.true.
@@ -1048,6 +1104,7 @@ Subroutine DS_ReadSelData_ATRID
                i_sequence=i_sequence+1 ! exit when =0
                !write(2,*) datfile
             Elseif (i_datfil .eq. 1) Then
+               Sequence=.false.
                RepackData=.false.
                !i_sequence=101  ! do not cycle
             EndIf
@@ -1059,13 +1116,13 @@ Subroutine DS_ReadSelData_ATRID
          datfile=TRIM(DataFolder)//trim(datfile)
          OPEN(unit=28,FILE=trim(datfile)//TRIM(extension), FORM='FORMATTED',STATUS='OLD',ACTION='READ', IOSTAT=nxx) ! space separated values
          If(nxx.ne.0) then   ! check wether this particular file can be opened
-            Write(2,*) 'Problems opening file:"',trim(datfile)//TRIM(extension),'"'
+            Write(2,*) 'Problems opening file:"',trim(datfile)//TRIM(extension),'"',i_sequence,i_datfil,NullRead,NDataFil
             Close(Unit=28)
             NullRead=NullRead+1
-            If(NullRead.gt.10) Then  ! stop after 10 files that do not exist
-               exit
-            Else
+            If(Sequence .and. NullRead.lt.10) Then  ! stop after 10 files that do not exist
                cycle
+            Else
+               exit
             EndIf
          Else
             NullRead=0
@@ -1089,6 +1146,7 @@ Subroutine DS_ReadSelData_ATRID
 !         EndIf
          nonBracket=.false.
          ReadI12=0
+         I_img=1.e8
          do    ! loop over all source points in this file
             nxx=0
             Read(28,"(A1,A350)",IOSTAT=nxx) Marker, lineTXT
@@ -1113,7 +1171,7 @@ Subroutine DS_ReadSelData_ATRID
                      I_img=1.e8
                      ReadI12=-1
                   Endif
-                  write(2,*) '!readAtrid, ReadI12',ReadI12,I_img
+                  !write(2,*) '!readAtrid, ReadI12',ReadI12,I_img
                ElseIf(ReadI12 .lt. 0) Then
                      read(lineTXT,*,iostat=nxx) i,t,y,x,z,width, chi2, ISpr, I20, I3, Un, Lin, Circ,  Zen, Azi,  &
                         (Re_Stks(k),Im_Stks(k), k=1,6)
@@ -1146,9 +1204,13 @@ Subroutine DS_ReadSelData_ATRID
             z=z + (SpeedNEht(4)-t)*velcty(3)   ! units [ms], [km], [km], [km]
             if(x.le.xyztBB(1) .or. x.ge.xyztBB(2)) cycle
             if(y.le.xyztBB(3) .or. y.ge.xyztBB(4)) cycle   ! [km]
+            !write(2,*) '! yet(y): ',Marker, i,t,x,y,z,width, chi2,  Stks(1:6)
             if(z.le.xyztBB(5) .or. z.ge.xyztBB(6)) cycle
+            !write(2,*) '! yet(z): ',Marker, i,t,x,y,z,xyztBB(7) , xyztBB(8)
             if(t.le.xyztBB(7) .or. t.ge.xyztBB(8)) cycle   ! [ms]
+            !write(2,*) '! yet(c): ',Marker, i,t,x,y,z,  I_img , I_ImgCut
             if(t.gt.tCutl .and. t.lt.tCutu) cycle  ![ms]
+            !write(2,*) '! yet(i): ',Marker, i,t,x,y,z,  I_img , I_ImgCut
             If( I_img .lt. I_ImgCut) cycle
             !
             !write(2,*)  'DS_ReadSelData_TRID', i,t,x,y,z,I20, SMPowCut,ISpr  ! already in proper units for plotting
@@ -1254,8 +1316,6 @@ Subroutine AmplitudeFitTracks(TrackNr,TrackLenMax,TrackNrMax,TrackENR,TrackE)
    do i=1,TrackNr
       !write(extension,"(A2,i1,A4)") '_s',nxx,'.dat' !,&
       !write(extension,"(i1,A4)") i,'.dat' !,&
-      !OPEN(unit=27,FILE='files/'//trim(Image)//'_??_'//trim(extension),FORM='FORMATTED',STATUS='unknown')
-      !write(27,"('! nr', 4(1x,A14),3x,3(1x,A12),2x,A10)") 't [ms]','E [km]','N','h','v_E','v_N','v_h','v [10^6m/s]'
       !
       write(2,"(A,2I2)") 'fitting source strengths along track#',i, TrackNr
       Call AmplitudeFit(TrackENr(i), SourceNrs=TrackE(1,i))
@@ -1591,7 +1651,6 @@ Subroutine AmplitudeFit(NrSources, SourceNrs, SelFileName)
    d2=0.
    !
 !   Return
-   !write(2,*) MeanTrackLoc(1,1:t_MTL)
    !Call Flush(2)
    !close(unit=27)
     !

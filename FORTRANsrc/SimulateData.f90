@@ -117,6 +117,8 @@ Program Simulate_Data
    Open(unit=2,STATUS='unknown',ACTION='write', FILE ="Simulate"//TRIM(OutFileLabel)//".out")
    IntfSmoothWin=20
    !
+   Call CreatePhysicsSources()
+   !
    If(FracGalacNoisePow.gt.1. .or. FracGalacNoisePow.lt. 0.) Then
       FracGalacNoisePow=0.5
       write(2,*) '***** FracGalacNoisePow changed to',FracGalacNoisePow
@@ -357,7 +359,7 @@ Program Simulate_Data
             SubSample_Offset = T_Offset - Sample_Offset ! in units of sample size
             RTime_s(:)=0.
             RTime_s(Sample_Offset)=1.
-            Call RFTransform_CF(RTime_s,Cnu_s(0)) ! delta peak at abou right time, filtering done while selecting proper frequencies.
+            Call RFTransform_CF(RTime_s,Cnu_s(0)) ! delta peak at about right time, filtering done while selecting proper frequencies.
             !
             ! get t and p oriented signals
             !
@@ -402,7 +404,7 @@ Program Simulate_Data
                nu=i_nu*dnu
                i_freq=Int(nu)
                dfreq=nu-i_freq
-               CX=phShift*Cnu_s(i_nu)
+               CX=phShift*Cnu_s(i_nu)  ! frequency spectrum of a delta point source move to the correct time
                Cnu_0(i_nu)=Cnu_0(i_nu) + &
                            ((1.-dfreq)*J_0p(i_freq) + dfreq*J_0p(i_freq+1)) * A_p*CX + &
                            ((1.-dfreq)*J_0t(i_freq) + dfreq*J_0t(i_freq+1)) * A_t*CX
@@ -622,3 +624,394 @@ Subroutine GetSources(SrcNrMax,SourcesListLocNEh, SourcesListTms, SourcesListAmp
    write(2,*) 'Nr of sources=',SrcNr, ', time of first source pulse at the core=',SourcesListTms(1)
    Flush(unit=2)
 End Subroutine GetSources
+!=================================
+Subroutine CreatePhysicsSources()
+   !  Generate sources for VHF emission on the basis of a physics picture of an accelerated charge.
+   !  Spectrum is generated upto arbitrarily high frequencies (to be cut-back to LOFAR frequencies at a later stage).
+   !  Time trace length is also adjusted.
+   !  Used: Jackson, eq.~14.14 for the case that the acceleration is in the direction of the velocity (straight line trajectory).
+   !     $\vec{x}(t)$ where $x=0$ at $t=0$, is given by $\vec{E}(\vec{R},T+t^\prime)$
+   !     where $T=R/c$ and $t^\prime=t-\hat{n}\cdot\vec{x}(t) /c$ with
+   !     $$\vec{E}(\vec{R},T+t^\prime)=\frac{q}{4\pi\epsilon_0 }
+   !        \frac{\hat{n} \times (\hat{n}\times \dot{\vec\beta}(t))}{ c\, R \, (1-\beta(t)\cos{\theta})^3} $$
+   !     with $\vec{R}=R\hat{n}$, $\dot{\vec{x}}(t)/c=\vec{\beta}$ pointing parallel to $\vec{x}(t)$
+   !  When discretising the time trace of the $E$-field with sample size $\delta$ we may replace
+   !     $\dot{\beta}_i=(\beta(t_i+\delta/2) - \beta(t_i-\delta/2))/\delta$ and
+   !     $\beta_i=(\beta(t_i+\delta/2) + \beta(t_i-\delta/2))/2$
+   !
+   use constants, only : dp,pi, c_l, c_mps
+    use DataConstants, only : ProgramFolder, UtilitiesFolder, FlashFolder, DataFolder, FlashName, Windows
+!   use AntFunCconst, only : Freq_min, Freq_max
+   use FFT, only : RFTransform_CF, RFTransform_CF2CT, RFTransform_su, DAssignFFT, RFTransform_CF2RT  ! , RFTransform_CF_Filt
+   use GLEplots, only : GLEplotControl
+   Implicit none
+   Character(len=20) :: OutFileLabel ! , Folder ! Utility, release,
+   Real(dp), allocatable :: RTime_s(:) !, RTime_0(:), RTime_1(:)
+   !Complex(dp), allocatable :: CTime_0(:) !, CTime_1(:)
+   Complex(dp), allocatable :: CNu_s(:) !, CNu_0(:), CNu_1(:), CNu_p(:), CNu_t(:)
+   Integer :: Nlead=100
+   Real(dp) :: T_span_min=50.d0 !200 ! [ns]
+   Integer :: i_smpl, NtSamples, NnuSamples, i_nu
+   Real(dp) :: Maxfreq, delta_t, t_span, dnu, theta_d,beta_1, T_1, T_2, T_3, chrg, Cth, Sth, theta, t_E, beta, dbeta
+   Real(dp) :: Extnt, a_final, SrcPos, T_strt, T_end, T_rng
+   Real(dp) :: Enrg, E_max, E_min, t_max, t_min, A, Eng_nu, Eng_nu2, nu_max, Anu_max, E_60
+   Real(dp), parameter :: cEps=1.67e7 ! 2 \pi [c=3* 10^8] * [\epsilon_0= 8.9 10^{-12}] * 10^9=1.67 \times 10^{7}
+   !Real(dp), parameter :: ChargeFac=30.   !  $q$~C we have $\frac{q}{4\pi\epsilon_0 } /c=30\times q$~[s N m$^{-3}$ C$^{-1}$]
+   Real(dp), parameter :: ChargeFac=3.e-5   !  $uq$~[$\mu$C] we have $\frac{q}{4\pi\epsilon_0 } /c=30\times q$~[s N m$^{-3}$ C$^{-1}$]
+   Character(len=1) :: Mark
+   Character(len=5) :: label, utility, release
+   Character(len=150) :: lineTXT
+   !
+!\epsilon(t^\prime, \theta) = (1.67 \times 10^{7}) \, (30\times q)^2   \frac{q^2\, \sin^2{\theta} \dot{\beta}^2(t_s)}{(1-\beta\cos{\theta})^6}\;{\rm [J/ns]}
+   !
+   utility='Simul'
+   release='sep26'
+   Call System_Initiation(Utility, release, ProgramFolder, UtilitiesFolder, FlashFolder, FlashName, Windows)  ! set Flash name & folder names
+   !  set timescale
+   Maxfreq= 50.      ![GHz]
+   !Maxfreq= 5.      ![GHz]
+   Read(*,*) Maxfreq, T_span_min
+   Write(2,*) 'Maxfreq=',Maxfreq,'[GHz, T_span_min=',T_span_min,'[ns]'
+   delta_t=1./(2.*Maxfreq)          ![ns];  sampling time= T_span/NtSamples
+   NtSamples=T_span_min/delta_t + 2*Nlead
+   Do i_smpl=1,14  ! Time_dim in the imaging progrm is set to 2^16, this better be less
+      NtSamples=shiftr( NtSamples, 1 )  ! basically dividing by 2
+      If(NtSamples.le.0) exit
+   Enddo
+   NtSamples=shiftl( 1, i_smpl )  ! Make sure it equals some multiple of 2
+   NnuSamples=NtSamples/2
+   t_span=NtSamples*delta_t
+   dnu=Maxfreq/NnuSamples
+   Write(2,*) 'Number of samples in the time trace = NtSamples =',NtSamples, ' =2^',i_smpl
+   Write(2,"(A,F6.1,A,f6.4,A,F5.1,A,F7.3,A)") 'Length of time trace=', t_span,'[ns], sampling time=',delta_t, &
+      '[ns], Max freq.=',Maxfreq,'[GHz]',dnu*1000.,'[MHz]'
+   !
+   allocate( RTime_s(1:NtSamples))
+   allocate( CNu_s(0:NnuSamples))
+   Call RFTransform_su(NtSamples)          !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+   !
+   Mark=' '
+   Do while (mark.ne.'X')
+      !  set model parameters
+      Call GetMarkedLine(Mark,lineTXT)
+      Label=' '
+      write(2,*) Mark, Label,'==================================='
+      If(Mark.eq.'A') Then
+         Read(lineTXT,*) Label, theta_d,beta_1, T_1
+         T_2=0.
+         T_3=0.
+         T_strt=0.
+         T_end=T_1
+      ElseIf(Mark.eq.'B') Then
+         Read(lineTXT,*) Label, theta_d,beta_1, T_1, T_2, T_3
+         write(2,*) Mark, Label,'A smoothly accelerating and decellerating charge'
+         write(2,"(1x,A, F7.1, F7.4, 3F9.3, A)") 'theta_d, beta_1, T_i=', theta_d, beta_1, T_1, T_2, T_3,'[ns]'
+         T_strt=0.
+         T_end=T_3
+      ElseIf(Mark.eq.'C') Then
+         Read(lineTXT,*) Label, theta_d,beta_1, Extnt
+         write(2,*) Mark, Label,'Collision of opposite charges q, annihilating at x=0, each with diameter=', Extnt, &
+            '[m], moving with speed +/-', beta_1, 'c, coming from +/- infty'
+         T_1=Extnt/(beta_1 * c_l)  ! c_l in [m/ns] to convert to ns
+         write(2,*) 'extnt',T_1,Extnt,beta_1, c_l
+         T_2=0.
+         T_3=0.
+         T_strt=0.
+         T_end=T_1
+      ElseIf(Mark.eq.'D') Then
+         Read(lineTXT,*) Label, theta_d,beta_1, T_1, T_2, a_final
+         write(2,*) Mark, Label,'A smoothly accelerating and decellerating charge'
+         write(2,"(1x,A,F7.1,A,F7.4,A,F6.2, 2(A,F6.1), A)") '\theta_d=', theta_d,'[deg], \beta_0=',beta_1, &
+            ', \tau_1=', T_1,'[ns], \tau_2=', T_2,'[ns], a_f=', a_final,' '
+         T_3=a_final
+         T_strt=0.
+         T_end=T_2*a_final
+      Else
+         Write(2,*) 'no listed option'
+         Mark='X'
+         exit
+      endIf
+      Theta= theta_d*pi/180.  ! in radians
+      !If(beta_1.ge.1.) beta_1=0.99
+      If(beta_1.lt. 0.) beta_1=0.99
+      chrg=ChargeFac ! =\frac{q}{4\pi\epsilon_0 } /c =30 q
+      !
+      !  Calculate time trace
+      Cth=cos(theta)
+      Sth=sin(theta)
+      OutFileLabel=Mark//trim(label)
+      !
+      T_strt=1.*floor(T_strt-0.5)  ! [ns]
+      T_end=floor(T_end+0.5) + 1.
+      t_rng=T_end-T_strt
+      !RTime_s(1:Nlead)=0.
+      !RTime_s(NtSamples-Nlead:NtSamples)=0.
+      Open(unit=30,STATUS='unknown',ACTION='write', FILE =TRIM(DataFolder)//"CPS"//TRIM(OutFileLabel)//"_t.dat")
+      write(30,"(1x,A, F7.1, F7.4, 5F9.3)") Mark, theta_d, beta_1, T_1, T_2, T_3, T_strt, T_end
+      Enrg=0   ! energy flowing through solid angle d\Omega = \int c R^2 \epsilon_0 E^2(t, \theta) dt
+      E_max=0.
+      E_min=0.
+      t_max=0.
+      t_min=0.
+      SrcPos=0.
+      RTime_s(:)=0.
+      Nlead=(t_span-t_rng)/(2*delta_t)
+      write(2,*) '! Nlead', Nlead, T_strt, T_end, NtSamples, delta_t
+! Nlead           0  -1.0000000000000000        61.000000000000000            32768   1.0000000000000000E-002
+      Do i_smpl=0,NtSamples-2*Nlead
+         t_E = T_strt+i_smpl * delta_t   ! time in the E-field trace at distance Dist from source (t_E=t^\prime)
+         If(Mark.eq.'A') Then
+            Call Traject_1(beta_1,T_1, t_E, delta_t, Cth, beta, dbeta)
+         ElseIf(Mark.eq.'B') Then
+            Call Traject_2(beta_1, T_1, T_2, T_3, t_E, delta_t, Cth, beta, dbeta)
+         ElseIf(Mark.eq.'C') Then
+            Call Traject_3(beta_1, T_1, t_E, delta_t, Cth, beta, dbeta)
+         ElseIf(Mark.eq.'D') Then
+            Call Traject_4(beta_1, T_1, T_2, a_final, t_E, delta_t, Cth, beta, dbeta)
+         EndIf
+         SrcPos=SrcPos+ delta_t*beta*c_l
+         RTime_s(Nlead+i_smpl)=chrg* Sth*dbeta /(1.-beta*Cth)**3  ! The 1/R is taken out when can\lculating the flux per solid angle
+         Enrg=Enrg + RTime_s(Nlead+i_smpl)**2
+         If( RTime_s(Nlead+i_smpl).gt. E_max) Then
+            E_max=RTime_s(Nlead+i_smpl)
+            t_max=t_E
+         EndIf
+         If( RTime_s(Nlead+i_smpl).lt. E_min) Then
+            E_min=RTime_s(Nlead+i_smpl)
+            t_min=t_E
+         EndIf
+         !write(2,*) i_smpl,RTime_s(Nlead+i_smpl), beta, dbeta , (1-beta*Cth)**3
+         write(30,"(I8, F12.5,1x,g13.4, 3F9.3)") Nlead+i_smpl, t_E, RTime_s(Nlead+i_smpl), SrcPos, beta, dbeta
+         !flush(2)
+         !If(i_smpl.eq. 100) stop 'i_smpl:'
+      EndDo
+      Close(30)
+      Enrg=Enrg*delta_t * cEps ! \epsilon(t^\prime, \theta) [J]
+      write(2,*) 't-trace: dE_tot/dcos=',Enrg,'[J], E,t_max=', E_max, t_max,', _min=', E_min, t_min
+      !
+      !  calculate frequency spectrum
+      Call RFTransform_CF(RTime_s,Cnu_s(0)) !
+      !
+      !Do i_smpl=1,NtSamples
+      !EndDo
+      Open(unit=30,STATUS='unknown',ACTION='write', FILE =TRIM(DataFolder)//"CPS"//TRIM(OutFileLabel)//"_nu.dat")
+      Eng_nu=0.
+      Eng_nu2=0.
+      nu_max=0.
+      Anu_max=0.
+      Do i_nu=1,NnuSamples
+         A=ABS(Cnu_s(i_nu))/dnu
+         write(30,"(I8, F12.5, g12.4)") i_nu, i_nu*dnu, A*A*cEps /2.
+         Eng_nu=Eng_nu + A**2
+   !      Eng_nu2=Eng_nu2+ i_nu*A**2
+         If(A.gt.Anu_max) Then
+            Anu_max=A
+            nu_max=i_nu*dnu
+         EndIf
+      EndDo
+      i_nu=NINT(0.060/dnu)
+      E_60=(ABS(Cnu_s(i_nu))/dnu)**2 *cEps /2.
+      Eng_nu=Eng_nu*dnu*cEps /2.
+   !   Eng_nu2=Eng_nu2*dnu*dnu *cEps
+      Close(30)
+      ! Data suggest Power@ 60 MHz order 10^{-12} J/GHz for a strong pulse, angle integrated
+      write(2,"(A,G13.3,A,F7.3,A,G13.3,A,G13.3, A)") 'Frequency, dE_tot/dcos=',Eng_nu, ' uq^2[J], max@', nu_max, &
+            '[GHz] =',Anu_max*Anu_max*cEps /2.,' uq^2[J/GHz]; @60MHz dE_tot/dcos/d\nu=',E_60, ' uq^2[J/GHz]'
+      Call GLEplotControl(PlotType='SrcPulse', PlotName='SrcPulse-'//TRIM(OutFileLabel), &
+         PlotDataFile=TRIM(DataFolder)//"CPS"//TRIM(OutFileLabel))
+   !
+   EndDo ! main parameter loop
+   !
+   Call DAssignFFT()
+   Call GLEplotControl( Submit=.true.)
+   stop 'CreatePhysicsSources'
+   !
+   Return
+End Subroutine CreatePhysicsSources
+!=================================
+Subroutine Traject_1(beta_1,T_1, t_E, delta, Cth, beta, dbeta)
+   !  Trajectory_1: a charge that suddenly starts and linearly slows down to rest.
+   !     x(t_s)=0                                  for t<0
+   !     \beta(t_s)=\beta_1 \times (T_1-t_s)/T_1   for 0<t_s<T_1 thus x(t)=c \beta_1 (T_1 - t/2) t/T_1
+   !     \beta(t_s)=0                              for t_s>T_1   thus x=x_1= c \beta_1 T_1 /2
+   !     t_E=0 --> t_s=0
+   !     t_s=T_1 --> t_E=T_1 - \cos{\theta} \beta_1 T_1 /2= T_1 *(2 - \beta_1 \cos{\theta} )/2
+   !     general: t_E=t_s - \cos{\theta} x(t_s)/c = t_s (1 - \cos{\theta} \beta_1) + t_s^2 \cos{\theta} \beta_1/(2 T_1)
+   !     t_s={sqrt[ (1 - \cos{\theta} \beta_1)^2 + 2 \cos{\theta} \beta_1 T_E/T_1 ] -(1 - \cos{\theta} \beta_1)}/{\cos{\theta} \beta_1/ T_1}
+   !        =
+   !
+   use constants, only : dp
+   Implicit none
+   Real(dp), intent(in) :: beta_1,T_1, t_E, delta, Cth
+   Real(dp), intent(out) :: beta, dbeta
+   Real(dp) :: tsa, tsb, betaa,betab
+   Real(dp), external :: SourceTime_1
+   tsa=SourceTime_1(T_E-delta/2., Cth, beta_1, T_1)
+   tsb=SourceTime_1(T_E+delta/2., Cth, beta_1, T_1)
+   !write(2,*) '!Traject_1,t_s', t_E, tsa, tsb
+   If(tsa.lt.0.) Then
+      Betaa=0.
+   ElseIf(tsa.gt.T_1) Then
+      Betaa=0.
+   Else
+      Betaa=beta_1 * (T_1-tsa)/T_1
+   EndIf
+   If(tsb.lt.0.) Then
+      Betab=0.
+   ElseIf(tsb.gt.T_1) Then
+      Betab=0.
+   Else
+      Betab=beta_1 * (T_1-tsb)/T_1
+   EndIf
+   beta=(betaa+betab)/2.
+   dbeta=(betab-betaa)/delta
+   return
+End Subroutine Traject_1
+!++++++++++++++++++++++++++++++++++++
+Function SourceTime_1(T_E, Cth, beta, T_1)  result(ts)
+   !  takes care of time retardation effects
+   !
+   use constants, only : dp
+   Implicit none
+   Real(dp), intent(in) :: T_E, Cth, beta, T_1
+   Real(dp) :: ta,b,mc,ts, small, Rat
+   ta=Cth *beta/T_1  ! 2a
+   b=(1 - Cth *beta)
+   mc=T_E  ! -c
+   Rat=2.*ta*mc/b**2
+   !small=epsilon(b)
+   If(Rat.lt.epsilon(Rat)) Then
+      ts=mc/b
+   Else
+      ts=(sqrt(1 + Rat) - 1)*b/ta
+   EndIf
+   !write(2,*) '!SourceTime_1:',ts, ta,b,mc,b**2, 2.*ta*mc, sqrt(b**2 + 2.*ta*mc) - b
+  ! SourceTime_1=ts
+   return
+End Function SourceTime_1
+!=================================
+Subroutine Traject_2(beta_1, T_1, T_2, T_3, t_E, delta, Cth, beta, dbeta)
+   !  Trajectory 2: gradual speeding up and slowing down with constant velocity in middle.\\
+   !  - $x(t_s)=0$  for $t<0$\\
+   !  - $\beta(t_s)= \beta_1 \left(1-\cos(\pi\,t_s/T_1) \right)/2$  for $0<t_s<T_1$ thus $x(t_s)=c \beta_1 \left(t_s - \frac{T_1}{\pi}\sin(\pi\,t_s/T_1) \right)/2$\\
+   !  - $\beta(t_s)= \beta_1 $                                 for $T_1<t_s<T_2$ thus $x(t_s)=c \beta_1 \left(T_1 + \frac{T_1}{\pi} + 2 (t_s-T_1) \right)/2$\\
+   !  - $\beta(t_s)= \beta_1 \left(1+\cos(\pi\,(t_s-T_2)/(T_3-T_2) \right)/2$  for $T_2<t_s<T_3$ thus $x(t_s)=c \beta_1 \left(t_s - \frac{T_1}{\pi}\sin(\pi\,t_s/T_1) \right)$\\
+   !  To get the retarded time is quite a chore, so we skip this stage and hope it is not crucial for the end result.
+   use constants, only : dp, pi
+   Implicit none
+   Real(dp), intent(in) :: beta_1, T_1, T_2, T_3, t_E, delta, Cth
+   Real(dp), intent(out) :: beta, dbeta
+   Real(dp) :: tsa, tsb, betaa,betab
+   Real(dp), external :: GetBeta_2
+   !
+   tsa=T_E-delta/2. ! Ignore retardation !SourceTime_2(T_E-delta/2., Cth, beta_1, T_1)
+   Betaa=GetBeta_2 (tsa, beta_1,T_1, T_2, T_3)
+   tsb=T_E+delta/2. ! SourceTime_2(T_E+delta/2., Cth, beta_1, T_1)
+   Betab=GetBeta_2 (tsb, beta_1,T_1, T_2, T_3)
+   !
+   beta=(betaa+betab)/2.
+   dbeta=(betab-betaa)/delta
+   return
+End Subroutine Traject_2
+!++++++++++++++++++++++++++++++++++++
+Function GetBeta_2 (ts, beta_1,T_1, T_2, T_3)  result(beta)
+   use constants, only : dp, pi
+   Implicit none
+   Real(dp), intent(in) :: ts, beta_1, T_1, T_2, T_3
+   Real(dp) :: beta
+   If(ts.lt.0.) Then
+      beta=0.
+   ElseIf(ts.lt.T_1) Then
+      beta=beta_1 * ( 1-cos(pi*ts/T_1) )/2.
+   ElseIf(ts.lt.T_2) Then
+      beta=beta_1
+   ElseIf(ts.lt.T_3) Then
+      beta=beta_1 * ( 1+cos(pi*(ts-T_2)/(T_3-T_2)) )/2.
+   Else
+      beta=0.
+   EndIf
+   Return
+End Function GetBeta_2
+!===============================================
+!=================================
+Subroutine Traject_3(beta_1, T_1, t_E, delta, Cth, beta, dbeta)
+   ! Collision process of two charges, each with finite extent T_1 * \beta_1 coming from +/- \infty,
+   !  annihilating eachother at x=0 where the charge left on either side
+   !  q = q_0 \left(1+\cos( \pi\, t_s/ T_1) \right)/2 profile for 0<t_s<T_1
+   ! Radiation is through \dot(q(t) )
+   ! Thus dbeta is taken as 2 \dot(q(t))  where \beta is already taken into account by using time for extent
+   ! there are no retardation effects for this case, since all radiation is produced at x=0
+   !  source is thus at rest, \beta=0
+   use constants, only : dp, pi
+   Implicit none
+   Real(dp), intent(in) :: beta_1, T_1, t_E, delta, Cth
+   Real(dp), intent(out) :: beta, dbeta
+   Real(dp) :: tsa, tsb, qa,qb
+   Real(dp), external :: Getq_3
+   !
+   tsa=T_E-delta/2. ! Ignore retardation !SourceTime_2(T_E-delta/2., Cth, beta_1, T_1)
+   qa=Getq_3 (tsa, beta_1,T_1)
+   tsb=T_E+delta/2. ! SourceTime_2(T_E+delta/2., Cth, beta_1, T_1)
+   qb=Getq_3 (tsb, beta_1,T_1)
+   !
+   beta=0 ! emission point is at rest
+   dbeta=2*(qb-qa)/delta
+   return
+End Subroutine Traject_3
+!++++++++++++++++++++++++++++++++++++
+Function Getq_3 (ts, beta_1,T_1)  result(Chrg)
+   use constants, only : dp, pi
+   Implicit none
+   Real(dp), intent(in) :: ts, beta_1, T_1
+   Real(dp) :: Chrg
+   If(ts.lt.0.) Then
+      Chrg=1.
+   ElseIf(ts.lt.T_1) Then
+      Chrg=( 1.+cos(pi*ts/T_1) )/2.
+   Else
+      Chrg=0.
+   EndIf
+   Return
+End Function Getq_3
+!===============================================
+!=================================
+Subroutine Traject_4(beta_0, Tau_1, Tau_2, a_final, t_E, delta, Cth, beta, dbeta)
+   !  Trajectory 4: gradual speeding up and slowing down, analytic form till sudden stop.\\
+   !  - $x(t_s)=0$  for $t<0$\\
+   !  - $\beta(t_s)= \beta_0 \left( 1-e^{(-t_s/\tau_1)^2} \right) e^{-t_s/\tau_2} $  for $0<t_s<a \tau$ \\
+   !  - $\beta(t_s)= 0 $                                 for $t_s>a \tau_2$ \\
+   !  To get the retarded time is quite a chore, so we skip this stage and hope it is not crucial for the end result.
+   use constants, only : dp, pi
+   Implicit none
+   Real(dp), intent(in) :: beta_0, Tau_1, Tau_2, a_final, t_E, delta, Cth
+   Real(dp), intent(out) :: beta, dbeta
+   Real(dp) :: tsa, tsb, betaa,betab
+   Real(dp), external :: GetBeta_4
+   !
+   tsa=T_E-delta/2. ! Ignore retardation !SourceTime_2(T_E-delta/2., Cth, beta_1, T_1)
+   Betaa=GetBeta_4 (tsa, beta_0, Tau_1, Tau_2, a_final)
+   tsb=T_E+delta/2. ! SourceTime_2(T_E+delta/2., Cth, beta_1, T_1)
+   Betab=GetBeta_4 (tsb, beta_0, Tau_1, Tau_2, a_final)
+   !
+   beta=(betaa+betab)/2.
+   dbeta=(betab-betaa)/delta
+   return
+End Subroutine Traject_4
+!++++++++++++++++++++++++++++++++++++
+Function GetBeta_4 (ts, beta_0, Tau_1, Tau_2, a_final)  result(beta)
+   use constants, only : dp, pi
+   Implicit none
+   Real(dp), intent(in) :: ts, beta_0, Tau_1, Tau_2, a_final
+   Real(dp) :: beta
+   If(ts.lt.0.) Then
+      beta=0.
+   ElseIf(ts.lt. 10.*Tau_1) Then ! otherwise the factor in the exp is too small
+      beta=beta_0 * ( 1.-exp( -(ts/tau_1)**2) ) * exp(-ts/tau_2)
+   ElseIf(ts.lt. a_final*Tau_2) Then
+      beta=beta_0 * exp(-ts/tau_2)
+   Else
+      beta=0.
+   EndIf
+   Return
+End Function GetBeta_4
+!===============================================

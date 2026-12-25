@@ -31,8 +31,8 @@ Subroutine LMA_Layout(DistLMA,LMAAnt, NoLMAantennas) !
    ! find three antennas that have largest sum distance, supposedly a best triangle
    ! other possibility: find largest spanned area
    !
-   !write(2,*) 'Production:',Production
-   DistLMA=50.  ! Keep antennas within LMA distance [m] only from reference antenna
+   write(2,*) '!LMA_Layout, Production:',Production
+   DistLMA=80.  ! Keep antennas within LMA distance [m] only from reference antenna
    goto 8
  9 continue ! increase search distance for LMA antennas
    If(.not.production) Write(2,*) i_eo,', cos_LMA(i_eo):', cos_LMA(i_eo),D_LMA(i_eo),', antennas:',LMAAnt(1:3,i_eo)
@@ -42,7 +42,7 @@ Subroutine LMA_Layout(DistLMA,LMAAnt, NoLMAantennas) !
    EndIf
    DistLMA=DistLMA+10.  ! Keep antennas within LMA distance [m] only from reference antenna
    If(.not.production) Write(2,*) 'nr antennas=',i_sel,i_eo,', increase LMA-search distance to:',DistLMA
-   If(DistLMA.gt.150) Then
+   If(DistLMA.gt.200) Then
       If(.not.production) Write(2,*) 'nr antennas=',i_sel,i_eo,', LMA-search distance exceeds 150m:',DistLMA
       NoLMAantennas=.true.
       Return
@@ -74,6 +74,8 @@ Subroutine LMA_Layout(DistLMA,LMAAnt, NoLMAantennas) !
          if(MOD(Ant_Stations(i_ant,i_chunk),10) .ne. i_type) cycle       ! keep antenna type
          If(i_ant.eq.SelectAnt(1) ) cycle ! skip ref antenna
          Dist=sqrt(sum( ( Ant_pos(:,i_ant,i_chunk)-Ant_pos(:,SelectAnt(1),i_chunk) )**2 ))  ! [m]
+         !write(2,*) '!LMA_Layout, Dist', Dist, Ant_Stations(i_ant,i_chunk), Ant_IDs(i_ant,i_chunk)
+         If(Dist.gt. 5.*DistLMA) exit
          If(Dist .gt. DistLMA) cycle
          i_sel=i_sel+1
          SelectAnt(i_sel)=i_ant
@@ -81,7 +83,8 @@ Subroutine LMA_Layout(DistLMA,LMAAnt, NoLMAantennas) !
       EndDo
       !write(2,*) '!LMA_Layout:', i_sel,SelectAnt(1:i_sel), DistLMA
       If(i_sel.lt.3) goto 9  ! increase DistLMA
-      If(.not.production) write(2,*) 'selected:', SelectAnt(1:i_sel)
+      If(.not.production) write(2,"(A,50I4)") 'selected I_ant:', SelectAnt(1:i_sel)
+      If(.not.production) write(2,"(A,50I4)") 'selected AntID:', Ant_IDs(SelectAnt(1:i_sel),i_chunk)
       ! On almost equilateral triangle ?
       ! and assume planar, i.e. Ant_pos(3,i_ant,i_chunk)=0
       cos_LMA(i_eo)=2.  ! larger than 1.
@@ -116,6 +119,7 @@ Subroutine LMA_Layout(DistLMA,LMAAnt, NoLMAantennas) !
    EndDo ! i_Peak=1,Peak_nr
    !flush(unit=2)
    ! result: LMAAnt(1:3, i_eo)
+   !stop 'LMA_Layout'
    Return
 End Subroutine LMA_Layout
 !=====================================
@@ -290,8 +294,8 @@ Subroutine SourceTryal_v2(DistMax,i_peakS, NoSourceFound)
    !   SourceTrPos(1:3,i_peak)=SourcePos(1:3,i_Peak)
    !Enddo
    ! Use a LMA-interferometry algorithm to find rough source position
-   If(i_peakS.eq.1) Call LMA_Layout(DistLMA,LMAAnt, NoLMAantennas)
-   !write(2,*) '!after LMA_Layout:', PeakNrTotal, SourcePos(1:3,1)
+   If(i_peakS.eq.1) Call LMA_Layout(DistLMA,LMAAnt, NoLMAantennas) ! Called only once per chunk
+   !write(2,*) '!after LMA_Layout:', PeakNrTotal, SourcePos(1:3,1), i_peakS
    If(NoLMAantennas) return
    Call LMA_Interfer(LMAAnt,Thet_LMA,Phi_LMA, NoSourceFound)  ! changes SourcePos
    !write(2,*) '!after LMA_Interfer:',  PeakNrTotal, SourcePos(1:3,1)
