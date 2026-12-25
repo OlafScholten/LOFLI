@@ -1,5 +1,30 @@
 sub SetDiscrColorPastel i
     if i = 1 then
+      xR=1. ; xG=0.5 ; xB=1. ! 1  ! pink
+    else if i = 2 then
+      xR=1. ; xG=0. ; xB=0.5 ! 2
+    else if i = 3 then
+      xR=1. ; xG=0.5 ; xB=0.5 ! 3
+    else if i = 4 then
+      xR=1. ; xG=0.9 ; xB=0.5  ! 4! pure yellow (=-blue) or pure blue is poorly visible
+    else if i = 5 then
+      xR=0.8 ; xG=1. ; xB=0.5 ! 5
+    else if i = 6 then
+      xR=0.5 ; xG=1. ; xB=0.3 ! 6  ! yellow-green
+    else if i = 7 then
+      xR=0.6 ; xG=0.4 ; xB=1. ! 7
+    else if i = 8 then
+      xR=0.6 ; xG=0.4 ; xB=0.3 ! 8 brown
+    else if i = 9 then
+      xR=0.5 ; xG=0. ; xB=1. ! 9 Purple-blue 
+    else
+      xR=0.5 ; xG=0.5 ; xB=0.5 ! Grey
+    end if
+    set color rgb(xR,xG,xB)
+end sub
+
+sub SetDiscrColorPastel_1 i
+    if i = 1 then
         set color lightskyblue ! blue
     else if i = 2 then
         set color plum ! magenta

@@ -62,9 +62,9 @@ begin key
     nobox
     position tr
     set color black
-    marker dot  msize BDotSz color red text "R"
-    marker dot  msize DotSz color blue text "T"
-    marker dot  msize DotSz color cyan text "V"
+    marker dot  msize BDotSz color red text "p\cdot R"
+    marker dot  msize DotSz color blue text "p\cdot (R\times h)"
+    marker dot  msize DotSz color cyan text "p\cdot (R\times T)"
 end key
 
 

@@ -19,7 +19,10 @@ filedat$=file$+'.plt'
 fopen filedat$ inchan read
 freadln inchan yMin yMax xMin xMax zMin zMax tMin tMax ZmBx$
 freadln inchan NTracks EventNr Q t_start label$
+
 filetrack$=file$+Track$
+fopen filetrack$+'.plt' inchan read
+freadln inchan MTD$ MaxTrackDist  TW$ TimeWin TML$ dt_MTL
 
 set lwidth 0.04
 set font pstr
@@ -44,7 +47,8 @@ sub Clr Cscale
   ClrOld(Cscale)
 end sub
 
-DevScale=15   ! [m]
+!DevScale=15   ! [m]
+DevScale=MaxTrackDist*1.5
 
 set just CT 
 ! Start plotting
@@ -59,7 +63,7 @@ begin graph
   y2axis min -DevScale max DevScale hei fontSz color black ! dticks  1 dsubticks .2        ! length=9
    let d9 = 0. from tMin to tMax
    d9 X2axis y2axis line lstyle 3 lwidth 0.05 color black
-   data filetrack$+'.plt' d1=c1,c2 d2=c1,c5 !  ignore 2
+   data filetrack$+'.plt' d1=c1,c2 d2=c1,c5   ignore 1
    let d3 = 1000.*(d1-d2)
    d3 X2axis y2axis marker cross msize 0.2 color black
    let d4 = hist d3 step DevScale/50
@@ -78,7 +82,7 @@ begin graph
   y2axis min -DevScale max DevScale hei fontSz color black ! dticks  1 dsubticks .2        ! length=9
    let d9 = 0. from tMin to tMax
    d9 X2axis y2axis line lstyle 3 lwidth 0.05 color black
-  data filetrack$+'.plt' d1=c1,c3 d2=c1,c6 !  ignore 2
+  data filetrack$+'.plt' d1=c1,c3 d2=c1,c6  ignore 1
   let d3 = 1000.*(d1-d2)
   d3 X2axis y2axis marker cross msize 0.2 
    let d4 = hist d3 step DevScale/50
@@ -97,7 +101,7 @@ begin graph
   y2axis min -DevScale max DevScale hei fontSz color black ! dticks  1 dsubticks .2        ! length=9
    let d9 = 0. from tMin to tMax
    d9 X2axis y2axis line lstyle 3 lwidth 0.05 color black
-  data filetrack$+'.plt' d1=c1,c4 d2=c1,c7 !  ignore 2
+  data filetrack$+'.plt' d1=c1,c4 d2=c1,c7  ignore 1
   let d3 = 1000.*(d1-d2)
   d3 X2axis y2axis marker cross msize 0.2 color black
    let d4 = hist d3 step DevScale/50

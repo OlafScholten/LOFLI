@@ -43,6 +43,7 @@ include "ClrOld.gle"
 include "MaxMin.gle"
 include "ColorLegenda.gle"
 include "IntfBox.gle"
+include "DiscreteColor.gle"
 !
 NIgn=2
 if(ZmBx$ = 'NoBox') then
@@ -129,6 +130,27 @@ begin graph
       data DataFile$ d1=c2,c5 d2=c1,c2 d3=c1,c13 d4=c12,c11  ignore 10
    End If
 end graph
+for i =1 to NTracks
+   istr$ = format$(i, "fix 0")
+   !  istr$ = format$(i, "prefix 2 fix 0")
+   fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
+   ! amove 3 10+i
+   ! write fileldr$
+   fopen fileldr$ leadr read
+   freadln leadr ! skip 1 line
+   set lwidth 0.2
+   !SetDiscrColor(i)
+   SetDiscrColorPastel(i)
+   freadln leadr tL yL xL zL
+   amove xg(tL) yg(zL)
+   until feof(leadr)
+      freadln leadr tL yL xL zL
+      aline xg(tL) yg(zL) 
+   next
+   set color black
+   set lwidth 0.04
+   fclose leadr
+next i
 if(bbx>0) then
    amove xg(btMin) yg(bhMin)
    box (xg(btMax)-xg(btMin)) (yg(bhMax)-yg(bhMin)) 
@@ -165,7 +187,25 @@ if(Z>0) then
       amove xg(bEMin) yg(bhMin)
       box (xg(bEMax)-xg(bEMin)) (yg(bhMax)-yg(bhMin)) 
    end if
-2Dpolxy(d1, cmin, cmax, d2, Wmax, d3, d4)
+   for i =1 to NTracks
+      istr$ = format$(i, "fix 0")
+      fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
+      fopen fileldr$ leadr read
+      freadln leadr ! skip 1 line
+      set lwidth 0.2
+      !SetDiscrColor(i)
+      SetDiscrColorPastel(i)
+      freadln leadr tL yL xL zL
+      amove xg(xL) yg(zL)
+      until feof(leadr)
+         freadln leadr tL yL xL zL
+         aline xg(xL) yg(zL) 
+      next
+      set color black
+      set lwidth 0.04
+      fclose leadr
+   next i
+   2Dpolxy(d1, cmin, cmax, d2, Wmax, d3, d4)
     
    amove HorOff+b VerOff   ! (h,N-S) -----------------------------
    begin graph
@@ -191,6 +231,24 @@ if(Z>0) then
       amove xg(hMin+2*ErrZ) yg(NMin+2*Erry)
       Ellipse (2*ErrZ) (2*Erry) 
    end if
+   for i =1 to NTracks
+      istr$ = format$(i, "fix 0")
+      fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
+      fopen fileldr$ leadr read
+      freadln leadr ! skip 1 line
+      set lwidth 0.2
+      !SetDiscrColor(i)
+      SetDiscrColorPastel(i)
+      freadln leadr tL yL xL zL
+      amove xg(zL) yg(yL)
+      until feof(leadr)
+         freadln leadr tL yL xL zL
+         aline xg(zL) yg(yL) 
+      next
+      set color black
+      set lwidth 0.04
+      fclose leadr
+   next i
    2Dpolxy(d1, cmin, cmax, d2, Wmax, d3, d4)
 end if
 
@@ -219,6 +277,24 @@ if(bbx>0) then
     amove xg(bEMin) yg(bNMin)
     box (xg(bEMax)-xg(bEMin)) (yg(bNMax)-yg(bNMin)) 
 end if
+for i =1 to NTracks
+  istr$ = format$(i, "fix 0")
+  fileldr$=file$+'-tr'+istr$+'.plt'       ! obtain this leader structure
+  fopen fileldr$ leadr read
+  freadln leadr ! skip 1 line
+  set lwidth 0.2
+   !SetDiscrColor(i)
+   SetDiscrColorPastel(i)
+  freadln leadr tL yL xL zL
+  amove xg(xL) yg(yL)
+  until feof(leadr)
+    freadln leadr tL yL xL zL
+    aline xg(xL) yg(yL) 
+  next
+  set color black
+  set lwidth 0.04
+  fclose leadr
+next i
 !cmax = dmaxy(d2)  ! time v.s. I
 !cmin = dminy(d2)  ! time
 !Wmax = dmaxy(d3)

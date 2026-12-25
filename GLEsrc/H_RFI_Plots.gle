@@ -7,6 +7,9 @@ y_off=3
 dy=2
 dx=1
 file$='files/'
+! RFI_AntF0183066
+AntIdE$='0183066'
+AntIdO$='0183067'
 if(nargs() > 0 ) then 
     file$=arg$(1)
 end if
